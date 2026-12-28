@@ -553,14 +553,20 @@
       const t = (lastStatus.tunnels || []).find(x => x.id === id);
       if (!t) return;
       const ls = t.live_stats || {};
+      const rxMB = ((ls.bytes_rx||0)/1048576).toFixed(2);
+      const txMB = ((ls.bytes_tx||0)/1048576).toFixed(2);
       openDrawer(t.name, `
         <div style="display:grid;gap:10px;font-size:12.5px">
-          <div class="chip mono">Engine: ${t.driver} | Dir: ${t.direction || t.transport}</div>
-          <div class="chip mono">Preset: ${t.preset || 'balance'} | Port: ${t.control_port}</div>
-          <div class="chip mono">Traffic: ${(((ls.bytes_rx||0)+(ls.bytes_tx||0))/1048576).toFixed(2)} MB</div>
+          <div class="chip ${ls.running ? 'ok' : ''} mono">State: ${ls.state || 'stopped'} | Healthy: ${t.healthy ? 'YES' : 'NO'} | RTT: ${t.last_latency_ms || 0} ms</div>
+          <div class="chip mono">Engine: ${t.driver} | Dir: ${t.direction || t.transport} | Cover: ${t.cover || '-'}</div>
+          <div class="chip mono">Preset: ${t.preset || 'balance'} | Control: ${t.control_port} | Pool Ready: ${ls.pool_ready || 0}/${t.pool_size || 0}</div>
+          <div class="chip mono">Forward: ${(t.forward_ports||[]).join(', ')} | Remote: ${t.remote_addr || '-'}</div>
+          <div class="chip mono">Conns: ${ls.active_conns || 0} active / ${ls.total_conns || 0} total | RX: ${rxMB} MB | TX: ${txMB} MB</div>
+          ${ls.last_error ? `<div class="chip mono" style="color:#fca5a5;border-color:rgba(248,113,113,0.4)">Last Error: ${ls.last_error}</div>` : ''}
           <div class="row">
             <button class="btn btn-primary" onclick="ctlTunnel('${t.id}','start')">شروع</button>
             <button class="btn" onclick="ctlTunnel('${t.id}','stop')">توقف</button>
+            <button class="btn" onclick="ctlTunnel('${t.id}','restart')">ری‌استارت</button>
             <button class="btn btn-danger" onclick="delTunnel('${t.id}')">حذف</button>
           </div>
           <button class="btn" onclick="showTunnelCfg('${t.id}')">مشاهده کانفیگ</button>
@@ -793,7 +799,7 @@
       }
     }
 
-    loadAll(); refreshTel(); setInterval(refreshTel, 4000);
+    loadAll(); refreshTel(); setInterval(refreshTel, 4000); setInterval(loadAll, 5000);
   </script>
 </body>
 </html>

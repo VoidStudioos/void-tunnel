@@ -14,6 +14,7 @@ import (
 	"github.com/VoidStudioos/bridgemesh/internal/benchmark"
 	"github.com/VoidStudioos/bridgemesh/internal/bundle"
 	"github.com/VoidStudioos/bridgemesh/internal/carrier"
+	"github.com/VoidStudioos/bridgemesh/internal/cfscan"
 	"github.com/VoidStudioos/bridgemesh/internal/cluster"
 	"github.com/VoidStudioos/bridgemesh/internal/config"
 	"github.com/VoidStudioos/bridgemesh/internal/dataplane"
@@ -133,6 +134,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/cluster/nodes", s.handleClusterNodes)
 	s.mux.HandleFunc("/api/sarab/check", s.handleSarabCheck)
 	s.mux.HandleFunc("/api/ipv6/status", s.handleIPv6Status)
+
+	// Cloudflare Clean IPv4/IPv6/Neighbor, Anti-DPI SNI Finder, REALITY A-F Grader, Data Spoofing
+	s.mux.HandleFunc("/api/scan/v4", s.handleCFScanV4)
+	s.mux.HandleFunc("/api/scan/v6", s.handleCFScanV6)
+	s.mux.HandleFunc("/api/scan/neighbors", s.handleCFScanNeighbors)
+	s.mux.HandleFunc("/api/scan/sni", s.handleCFScanSNI)
+	s.mux.HandleFunc("/api/scan/snis", s.handleCFScanSNIs)
+	s.mux.HandleFunc("/api/reality/score", s.handleRealityScore)
+	s.mux.HandleFunc("/api/reality/snippet", s.handleRealitySnippet)
+	s.mux.HandleFunc("/api/spoof/profiles", s.handleSpoofProfiles)
+	s.mux.HandleFunc("/api/spoof/preview", s.handleSpoofPreview)
 
 	sub, _ := fs.Sub(webFS, "web")
 	s.mux.Handle("/", http.FileServer(http.FS(sub)))
@@ -418,6 +430,24 @@ func (s *Server) handleTunnelItem(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSuffix(path, "/stop")
 		s.runner.Stop(id)
 		writeJSON(w, http.StatusOK, s.runner.GetStats(id))
+		return
+	}
+
+	if strings.HasSuffix(path, "/restart") && r.Method == http.MethodPost {
+		id := strings.TrimSuffix(path, "/restart")
+		for _, t := range cfg.Tunnels {
+			if t.ID == id {
+				s.runner.Stop(id)
+				time.Sleep(150 * time.Millisecond)
+				if err := s.startNativeTunnel(cfg.Role, t); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				writeJSON(w, http.StatusOK, s.runner.GetStats(id))
+				return
+			}
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tunnel not found"})
 		return
 	}
 
@@ -745,6 +775,104 @@ func (s *Server) handleIPv6Status(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleSarabCheck(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, sarab.CheckKernel())
+}
+
+func parseCFScanOpts(r *http.Request) cfscan.Options {
+	q := r.URL.Query()
+	port, _ := strconv.Atoi(q.Get("port"))
+	threads, _ := strconv.Atoi(q.Get("threads"))
+	sni := strings.TrimSpace(q.Get("sni"))
+	return cfscan.Options{
+		Port:      port,
+		Timeout:   2 * time.Second,
+		Threads:   threads,
+		VerifyTLS: q.Get("tcp_only") != "1",
+		SNI:       sni,
+		Fragment:  q.Get("fragment") == "1",
+		Gentle:    q.Get("gentle") == "1",
+	}
+}
+
+func (s *Server) handleCFScanV4(w http.ResponseWriter, r *http.Request) {
+	count, _ := strconv.Atoi(r.URL.Query().Get("count"))
+	if count <= 0 {
+		count = 15
+	}
+	writeJSON(w, http.StatusOK, cfscan.ScanIPv4(count, parseCFScanOpts(r)))
+}
+
+func (s *Server) handleCFScanV6(w http.ResponseWriter, r *http.Request) {
+	count, _ := strconv.Atoi(r.URL.Query().Get("count"))
+	if count <= 0 {
+		count = 14
+	}
+	writeJSON(w, http.StatusOK, cfscan.ScanIPv6(count, parseCFScanOpts(r)))
+}
+
+func (s *Server) handleCFScanNeighbors(w http.ResponseWriter, r *http.Request) {
+	ip := r.URL.Query().Get("ip")
+	count, _ := strconv.Atoi(r.URL.Query().Get("count"))
+	res, err := cfscan.ScanNeighbors(ip, count, parseCFScanOpts(r))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCFScanSNI(w http.ResponseWriter, r *http.Request) {
+	target := r.URL.Query().Get("target")
+	if target == "" {
+		target = "1.1.1.1:443"
+	}
+	writeJSON(w, http.StatusOK, cfscan.FindSNIs(target, parseCFScanOpts(r)))
+}
+
+func (s *Server) handleCFScanSNIs(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, cfscan.DefaultSNIs)
+}
+
+func (s *Server) handleRealityScore(w http.ResponseWriter, r *http.Request) {
+	target := r.URL.Query().Get("target")
+	if target == "" {
+		target = "1.1.1.1:443"
+	}
+	probes, _ := strconv.Atoi(r.URL.Query().Get("probes"))
+	if probes <= 0 {
+		probes = 2
+	}
+	writeJSON(w, http.StatusOK, cfscan.ScoreSNIs(target, probes, parseCFScanOpts(r)))
+}
+
+func (s *Server) handleRealitySnippet(w http.ResponseWriter, r *http.Request) {
+	sni := r.URL.Query().Get("sni")
+	if sni == "" {
+		sni = "www.cloudflare.com"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"show":        false,
+		"dest":        sni + ":443",
+		"xver":        0,
+		"serverNames": []string{sni},
+		"privateKey":  "<YOUR_PRIVATE_KEY>",
+		"shortIds":    []string{""},
+	})
+}
+
+func (s *Server) handleSpoofProfiles(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, cfscan.SpoofProfiles)
+}
+
+func (s *Server) handleSpoofPreview(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	prof := q.Get("profile")
+	text := q.Get("text")
+	if text == "" {
+		text = "void-tunnel-ping"
+	}
+	sni := q.Get("sni")
+	pad, _ := strconv.Atoi(q.Get("pad"))
+	writeJSON(w, http.StatusOK, cfscan.PreviewSpoof(prof, text, sni, pad))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
