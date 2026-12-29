@@ -317,23 +317,34 @@ func ProbeResolver(spec ResolverSpec, timeout time.Duration) ResolverResult {
 	res.UncachedRcode = p2.rcode
 	res.AuthorityCount = p2.nscount
 
-	// If a random nonexistent subdomain returns an IP answer, the resolver uses wildcard hijacking.
+	// If a random nonexistent subdomain returns an answer record, the resolver uses wildcard hijacking.
 	if p2.rcode == 0 && p2.ancount > 0 {
 		res.Status = "HIJACKED"
 		res.Note = "پاسخ جعلی Wildcard به ساب‌دامنه تصادفی"
 		return res
 	}
-	// NXDOMAIN (3) with SOA authority record from Cloudflare proves live upstream recursion outside Iran!
-	if p2.rcode == 3 && p2.nscount >= 1 {
+	if p2.rcode == 5 {
+		res.Status = "CACHE_OR_NIN_ONLY"
+		res.Note = "کوئری تصادفی REFUSED شد (فقط دامنه‌های خاص؛ نامناسب برای dnstt)"
+		return res
+	}
+	// NXDOMAIN (3) OR Cloudflare RFC 4470 DNSSEC White-Lies NODATA (rcode=0, ancount=0, nscount=1..4 SOA)
+	// proves the query traversed outside Iran to Cloudflare's authoritative nameserver!
+	if (p2.rcode == 3 && p2.nscount >= 1) || (p2.rcode == 0 && p2.ancount == 0 && p2.nscount >= 1 && p2.nscount <= 4) {
 		res.Status = "RECURSIVE_OK"
 		res.TunnelReady = true
-		res.Note = "Recursion واقعی به NS خارج فعال (مناسب تانل DNS / dnstt)"
+		res.Note = "Recursion واقعی به NS خارج تأیید شد (مناسب تانل DNS / dnstt)"
 		return res
 	}
 	if p2.rcode == 3 {
 		res.Status = "RECURSIVE_OK"
 		res.TunnelReady = true
 		res.Note = "پاسخ NXDOMAIN از بالادست (قابل استفاده)"
+		return res
+	}
+	if p2.rcode == 0 && p2.nscount > 4 {
+		res.Status = "CACHE_OR_NIN_ONLY"
+		res.Note = fmt.Sprintf("ارجاع NS بدون Recursion کامل (NS=%d)", p2.nscount)
 		return res
 	}
 	res.Status = "CACHE_OR_NIN_ONLY"
@@ -498,20 +509,24 @@ func DetectCondition(peerAddr string) ConditionReport {
 	case peerOK && cfV4OK:
 		cond = "NORMAL_FILTERED"
 		recProf = "blackout-stealth-443"
-		summary = "ارتباط مستقیم با سرور خارج و اینترنت بین‌الملل برقرار است. از Reverse TLS 1.3 یا Sarab Multi-Path استفاده کنید."
+		summary = "ارتباط مستقیم با سرور خارج و اینترنت بین‌الملل برقرار است. بهترین حالت: Reverse TLS 1.3 یا Sarab Multi-Path."
 	case peerOK && !cfV4OK:
 		cond = "PARTIAL_WHITELIST"
 		recProf = "blackout-stealth-443"
 		summary = "اینترنت عمومی محدود/وایت‌لیست شده اما مسیر مستقیم به سرور خارج شما باز است! تانل Reverse TLS 1.3 / DNS-Shape را فعال نگه دارید."
-	case !peerOK && cfV6OK:
+	case !peerOK && cfV4OK:
+		cond = "PEER_DOWN_GLOBAL_ALIVE"
+		recProf = "blackout-stealth-443"
+		summary = "اینترنت بین‌الملل (IPv4/IPv6) از این سرور باز است، اما سرور خارج فعلی (Peer) پاسخ نمی‌دهد؛ وضعیت یا IP سرور خارج را چک کنید."
+	case !peerOK && !cfV4OK && cfV6OK:
 		cond = "IPV4_CUT_IPV6_ALIVE"
 		recProf = "blackout-sarab-multipath"
-		summary = "مسیر IPv4 سرور خارج قطع است ولی IPv6 بین‌الملل باز است! ترافیک را روی IPv6 / 6to4 ببرید."
+		summary = "مسیر IPv4 بین‌الملل قطع است ولی IPv6 باز است! ترافیک را روی IPv6 / 6to4 ببرید."
 	case !peerOK && !cfV4OK && recCount > 0:
 		cond = "NIN_BLACKOUT_DNS_ALIVE"
 		recProf = "blackout-dnstt-emergency"
 		summary = fmt.Sprintf("قطعی مستقیم بین‌الملل (نت ملی)، اما %d ریزالور هنوز Recursion به خارج دارند! خط اضطراری DNS Tunnel قابل استفاده است.", recCount)
-	case !peerOK && !cfV4OK && recCount == 0:
+	default:
 		cond = "TOTAL_ISOLATION"
 		recProf = "blackout-dns-shape"
 		summary = "قطعی کامل مسیرهای مستقیم و Recursion عمومی. فقط رلهٔ داخلی دیتاسنترهای وایت‌لیست‌شده کارساز است."
