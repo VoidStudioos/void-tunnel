@@ -218,7 +218,9 @@
       <button class="tab" data-v="cfscan" onclick="go('cfscan')">کلودفلر و SNI</button>
       <button class="tab" data-v="spoof" onclick="go('spoof')">اسپوفینگ دیتا</button>
       <button class="tab" data-v="catalog" onclick="go('catalog')">کاتالوگ ۵۴ حالت</button>
+      <button class="tab" data-v="logs" onclick="go('logs'); loadLogs()">لاگ زنده</button>
       <button class="tab" data-v="settings" onclick="go('settings')">تنظیمات و بکاپ</button>
+      <button id="btnLogout" class="tab" style="display:none;color:#fca5a5" onclick="doLogout()">خروج</button>
     </nav>
   </header>
 
@@ -398,6 +400,27 @@
       </div>
     </section>
 
+    <!-- 3.5. LIVE LOGS & SPEED SPARKLINE -->
+    <section id="v-logs" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">نمودار لحظه‌ای سرعت تانل‌ها (RX / TX KB/s)</h2>
+          <span id="spdNow" class="chip mono">RX: 0.0 KB/s | TX: 0.0 KB/s</span>
+        </div>
+        <svg id="spdChart" viewBox="0 0 600 90" style="width:100%;height:96px;background:#07080b;border:1px solid var(--border);border-radius:10px">
+          <polyline id="spdRxLine" fill="none" stroke="#7dd3fc" stroke-width="2" points="0,85 600,85" />
+          <polyline id="spdTxLine" fill="none" stroke="#e2e8f0" stroke-width="2" points="0,85 600,85" />
+        </svg>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">لاگ رویدادهای زنده</h2>
+          <button class="btn btn-sm" onclick="loadLogs()">تازه‌سازی</button>
+        </div>
+        <pre id="logsBox" class="mono" style="max-height:360px">در حال بارگذاری لاگ...</pre>
+      </div>
+    </section>
+
     <!-- 4. SETTINGS & TOOLS -->
     <section id="v-settings" class="view">
       <div class="card">
@@ -418,9 +441,15 @@
           <button class="btn" onclick="runTool('bundle')">تولید باندل bm1_</button>
           <button class="btn" onclick="runTool('sysctl')">پروفایل Sysctl / BBR</button>
           <button class="btn" onclick="runTool('backup')">خروجی بکاپ SHA-256</button>
+          <button class="btn btn-primary" onclick="downloadBackup()">دانلود فایل بکاپ</button>
           <button class="btn" onclick="copyOut()">کپی خروجی</button>
         </div>
         <pre id="toolOut" class="mono">خروجی ابزار اینجا نمایش داده می‌شود.</pre>
+        <div style="margin-top:12px;display:grid;gap:8px">
+          <label style="font-size:12px;color:var(--silver)">بازیابی بکاپ JSON (با تأیید SHA-256):</label>
+          <textarea id="restoreBox" rows="4" placeholder='{"config":{...},"sha256":"..."}' dir="ltr" style="background:#07080b;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px"></textarea>
+          <div class="row"><button class="btn btn-primary btn-sm" onclick="restoreBackup()">بازیابی بکاپ</button></div>
+        </div>
       </div>
     </section>
   </main>
@@ -435,6 +464,16 @@
     <div id="drawerBody"></div>
   </aside>
 
+  <div id="loginBg" class="drawer-bg" style="z-index:140;display:none;align-items:center;justify-content:center">
+    <div class="card" style="width:min(360px,92%);margin:0">
+      <h2 style="margin-bottom:10px">ورود به Void Tunnel</h2>
+      <div style="display:grid;gap:10px">
+        <input id="loginTok" type="password" placeholder="توکن ورود (-auth-token)" dir="ltr" onkeydown="if(event.key==='Enter')doLogin()" />
+        <button class="btn btn-primary" onclick="doLogin()">ورود</button>
+        <div id="loginErr" style="font-size:11.5px;color:#fca5a5"></div>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast"></div>
 
   <script>
@@ -569,7 +608,19 @@
             <button class="btn" onclick="ctlTunnel('${t.id}','restart')">ری‌استارت</button>
             <button class="btn btn-danger" onclick="delTunnel('${t.id}')">حذف</button>
           </div>
-          <button class="btn" onclick="showTunnelCfg('${t.id}')">مشاهده کانفیگ</button>
+          <div style="border-top:1px solid var(--border);padding-top:10px;display:grid;gap:8px">
+            <strong style="font-size:12px;color:var(--silver)">ویرایش تانل و پورت‌فوروارد</strong>
+            <input id="edName" value="${t.name || ''}" placeholder="نام تانل" />
+            <input id="edRemote" value="${t.remote_addr || ''}" placeholder="IP سرور مقابل" dir="ltr" />
+            <input id="edCtrl" type="number" value="${t.control_port || 3080}" placeholder="پورت کنترل" dir="ltr" />
+            <input id="edPool" type="number" value="${t.pool_size || 4}" placeholder="Pool Size" dir="ltr" />
+            <input id="edFwd" value="${(t.forward_ports||[]).join(', ')}" placeholder="پورت‌ها (مثال: 11111=11111, 2053=2053)" dir="ltr" />
+            <button class="btn btn-primary btn-sm" onclick="saveTunnelEdit('${t.id}')">ذخیره و اعمال</button>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" onclick="showTunnelCfg('${t.id}')">مشاهده کانفیگ</button>
+            <button class="btn btn-sm" onclick="copyPairCmd('${t.id}')">کپی جفت‌کانفیگ (سمت مقابل)</button>
+          </div>
           <pre id="dCfg" class="mono" style="display:none"></pre>
         </div>`);
     }
@@ -799,7 +850,113 @@
       }
     }
 
-    loadAll(); refreshTel(); setInterval(refreshTel, 4000); setInterval(loadAll, 5000);
+    let prevBytes = null, rxHist = [], txHist = [];
+    function updateSpeedChart(st) {
+      let rx = 0, tx = 0;
+      (st.tunnels || []).forEach(t => {
+        const ls = t.live_stats || {};
+        rx += ls.bytes_rx || 0; tx += ls.bytes_tx || 0;
+      });
+      const now = Date.now();
+      if (prevBytes && now > prevBytes.ts) {
+        const dt = (now - prevBytes.ts) / 1000;
+        const rxKB = Math.max(0, (rx - prevBytes.rx) / 1024 / dt);
+        const txKB = Math.max(0, (tx - prevBytes.tx) / 1024 / dt);
+        rxHist.push(rxKB); txHist.push(txKB);
+        if (rxHist.length > 30) { rxHist.shift(); txHist.shift(); }
+        const lbl = document.getElementById('spdNow');
+        if (lbl) lbl.textContent = `RX: ${rxKB.toFixed(1)} KB/s | TX: ${txKB.toFixed(1)} KB/s`;
+        const maxV = Math.max(10, ...rxHist, ...txHist);
+        const toPts = arr => arr.map((v, i) => `${(i / Math.max(1, arr.length - 1)) * 600},${85 - (v / maxV) * 75}`).join(' ');
+        const rLine = document.getElementById('spdRxLine');
+        const tLine = document.getElementById('spdTxLine');
+        if (rLine && arrOk(rxHist)) rLine.setAttribute('points', toPts(rxHist));
+        if (tLine && arrOk(txHist)) tLine.setAttribute('points', toPts(txHist));
+      }
+      prevBytes = { rx, tx, ts: now };
+    }
+    const arrOk = a => a && a.length >= 2;
+
+    async function saveTunnelEdit(id) {
+      const fwd = document.getElementById('edFwd').value.split(',').map(s => s.trim()).filter(Boolean);
+      const body = {
+        name: document.getElementById('edName').value.trim(),
+        remote_addr: document.getElementById('edRemote').value.trim(),
+        control_port: parseInt(document.getElementById('edCtrl').value || '3080', 10),
+        pool_size: parseInt(document.getElementById('edPool').value || '4', 10),
+        forward_ports: fwd
+      };
+      const r = await fetch('/api/tunnels/' + encodeURIComponent(id), {
+        method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+      }).then(x => x.json());
+      if (r.error || r.start_error) toast('خطا: ' + (r.error || r.start_error));
+      else toast('تغییرات ذخیره و تانل اعمال شد.');
+      await loadAll();
+    }
+    async function copyPairCmd(id) {
+      const r = await fetch('/api/tunnels/' + encodeURIComponent(id) + '/pair-cmd').then(x => x.json());
+      const box = document.getElementById('dCfg');
+      if (box) { box.style.display = 'block'; box.textContent = r.command || r.error || ''; }
+      try { await navigator.clipboard.writeText(r.command || ''); toast('دستور جفت‌کانفیگ کپی شد.'); }
+      catch { toast('از کادر پایین کپی کنید.'); }
+    }
+    async function loadLogs() {
+      try {
+        const rows = await fetch('/api/logs').then(r => r.json());
+        const box = document.getElementById('logsBox');
+        if (box) box.textContent = (rows || []).map(e => `[${e.time}] [${e.level}] ${e.tunnel_id ? '('+e.tunnel_id+') ' : ''}${e.message}`).join('\n') || 'هنوز لاگی ثبت نشده.';
+      } catch {}
+    }
+    async function downloadBackup() {
+      const data = await fetch('/api/backup').then(r => r.json());
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `void-tunnel-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      toast('فایل بکاپ دانلود شد.');
+    }
+    async function restoreBackup() {
+      try {
+        const raw = document.getElementById('restoreBox').value.trim();
+        const r = await fetch('/api/backup/restore', { method: 'POST', headers: {'Content-Type':'application/json'}, body: raw }).then(x => x.json());
+        if (r.ok) { toast(`بکاپ بازیابی شد (${r.tunnels} تانل).`); await loadAll(); }
+        else toast('خطا: ' + (r.error || 'نامعتبر'));
+      } catch { toast('JSON نامعتبر است.'); }
+    }
+    async function checkAuth() {
+      try {
+        const a = await fetch('/api/auth/check').then(r => r.json());
+        document.getElementById('btnLogout').style.display = a.auth_required && a.authenticated ? 'inline-block' : 'none';
+        document.getElementById('loginBg').style.display = a.auth_required && !a.authenticated ? 'flex' : 'none';
+      } catch {}
+    }
+    async function doLogin() {
+      const tok = document.getElementById('loginTok').value.trim();
+      const res = await fetch('/api/auth/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ token: tok }) });
+      if (res.ok) {
+        document.getElementById('loginTok').value = '';
+        document.getElementById('loginErr').textContent = '';
+        await checkAuth(); await loadAll();
+      } else {
+        document.getElementById('loginErr').textContent = 'توکن اشتباه است.';
+      }
+    }
+    async function doLogout() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      await checkAuth();
+    }
+
+    checkAuth().then(() => { loadAll(); refreshTel(); });
+    setInterval(refreshTel, 4000);
+    setInterval(async () => {
+      try {
+        const st = await fetch('/api/status').then(r => r.json());
+        if (st && st.tunnels) updateSpeedChart(st);
+      } catch {}
+      await loadAll();
+      if (document.getElementById('v-logs').classList.contains('active')) loadLogs();
+    }, 5000);
   </script>
 </body>
 </html>

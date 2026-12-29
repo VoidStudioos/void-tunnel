@@ -43,6 +43,7 @@ type Server struct {
 	cluster   *cluster.Registry
 	runner    *dataplane.Runner
 	benchMgr  *peerbench.Manager
+	logs      logRing
 	mux       *http.ServeMux
 }
 
@@ -64,6 +65,7 @@ func NewWithOptions(store *config.Store, secret, authToken string, wd *watchdog.
 		mux:       http.NewServeMux(),
 	}
 	s.routes()
+	s.addLog("INFO", "", "Void Tunnel control plane started")
 	return s
 }
 
@@ -87,9 +89,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	} else if s.authToken != "" && strings.HasPrefix(r.URL.Path, "/api/") {
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.authToken)) != 1 {
+	} else if s.authToken != "" && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/auth/") {
+		if !s.validSession(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
@@ -120,6 +121,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/scan/stop", s.handleScanStop)
 	s.mux.HandleFunc("/api/peer/bench-listen", s.handlePeerBenchListen)
 	s.mux.HandleFunc("/api/peer/bench-dial", s.handlePeerBenchDial)
+
+	// Auth, Logs & Backup Restore
+	s.mux.HandleFunc("/api/auth/check", s.handleAuthCheck)
+	s.mux.HandleFunc("/api/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("/api/auth/logout", s.handleAuthLogout)
+	s.mux.HandleFunc("/api/logs", s.handleLogs)
+	s.mux.HandleFunc("/api/backup/restore", s.handleBackupRestore)
 
 	// Legacy & Utility Endpoints
 	s.mux.HandleFunc("/api/probe", s.handleProbe)
@@ -415,9 +423,11 @@ func (s *Server) handleTunnelItem(w http.ResponseWriter, r *http.Request) {
 		for _, t := range cfg.Tunnels {
 			if t.ID == id {
 				if err := s.startNativeTunnel(cfg.Role, t); err != nil {
+					s.addLog("ERROR", id, "Start failed: "+err.Error())
 					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 					return
 				}
+				s.addLog("INFO", id, "Tunnel started: "+t.Name)
 				writeJSON(w, http.StatusOK, s.runner.GetStats(id))
 				return
 			}
@@ -429,6 +439,7 @@ func (s *Server) handleTunnelItem(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(path, "/stop") && r.Method == http.MethodPost {
 		id := strings.TrimSuffix(path, "/stop")
 		s.runner.Stop(id)
+		s.addLog("INFO", id, "Tunnel stopped")
 		writeJSON(w, http.StatusOK, s.runner.GetStats(id))
 		return
 	}
@@ -440,14 +451,96 @@ func (s *Server) handleTunnelItem(w http.ResponseWriter, r *http.Request) {
 				s.runner.Stop(id)
 				time.Sleep(150 * time.Millisecond)
 				if err := s.startNativeTunnel(cfg.Role, t); err != nil {
+					s.addLog("ERROR", id, "Restart failed: "+err.Error())
 					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 					return
 				}
+				s.addLog("INFO", id, "Tunnel restarted: "+t.Name)
 				writeJSON(w, http.StatusOK, s.runner.GetStats(id))
 				return
 			}
 		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tunnel not found"})
+		return
+	}
+
+	if strings.HasSuffix(path, "/pair-cmd") {
+		id := strings.TrimSuffix(path, "/pair-cmd")
+		for _, t := range cfg.Tunnels {
+			if t.ID == id {
+				s.handleTunnelPairCmd(w, cfg, t)
+				return
+			}
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tunnel not found"})
+		return
+	}
+
+	if r.Method == http.MethodPut {
+		id := path
+		var patch struct {
+			Name         string   `json:"name"`
+			RemoteAddr   string   `json:"remote_addr"`
+			ControlPort  int      `json:"control_port"`
+			PoolSize     int      `json:"pool_size"`
+			Preset       string   `json:"preset"`
+			ForwardPorts []string `json:"forward_ports"`
+			Enabled      *bool    `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var updated config.Tunnel
+		found := false
+		_ = s.store.Update(func(c *config.Config) {
+			for i := range c.Tunnels {
+				if c.Tunnels[i].ID == id {
+					if strings.TrimSpace(patch.Name) != "" {
+						c.Tunnels[i].Name = strings.TrimSpace(patch.Name)
+					}
+					if strings.TrimSpace(patch.RemoteAddr) != "" {
+						c.Tunnels[i].RemoteAddr = strings.TrimSpace(patch.RemoteAddr)
+					}
+					if patch.ControlPort > 0 && patch.ControlPort <= 65535 {
+						c.Tunnels[i].ControlPort = patch.ControlPort
+					}
+					if patch.PoolSize > 0 {
+						c.Tunnels[i].PoolSize = patch.PoolSize
+					}
+					if strings.TrimSpace(patch.Preset) != "" {
+						c.Tunnels[i].Preset = strings.TrimSpace(patch.Preset)
+					}
+					if len(patch.ForwardPorts) > 0 {
+						c.Tunnels[i].ForwardPorts = patch.ForwardPorts
+					}
+					if patch.Enabled != nil {
+						c.Tunnels[i].Enabled = *patch.Enabled
+					}
+					c.Tunnels[i].UpdatedAt = time.Now().UTC()
+					updated = c.Tunnels[i]
+					found = true
+					break
+				}
+			}
+		})
+		if !found {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tunnel not found"})
+			return
+		}
+		if updated.NativeLive && updated.Enabled {
+			s.runner.Stop(id)
+			time.Sleep(150 * time.Millisecond)
+			if err := s.startNativeTunnel(cfg.Role, updated); err != nil {
+				s.addLog("ERROR", id, "Updated but restart failed: "+err.Error())
+				writeJSON(w, http.StatusOK, map[string]any{"tunnel": updated, "start_error": err.Error()})
+				return
+			}
+		} else if !updated.Enabled {
+			s.runner.Stop(id)
+		}
+		s.addLog("INFO", id, "Tunnel updated: "+updated.Name)
+		writeJSON(w, http.StatusOK, updated)
 		return
 	}
 
