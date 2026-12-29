@@ -134,6 +134,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/blackout/resolvers", s.handleBlackoutResolvers)
 	s.mux.HandleFunc("/api/blackout/profiles", s.handleBlackoutProfiles)
 	s.mux.HandleFunc("/api/blackout/apply", s.handleBlackoutApply)
+	s.mux.HandleFunc("/api/xhttp-split/build", s.handleXHTTPSplitBuild)
 
 	// Legacy & Utility Endpoints
 	s.mux.HandleFunc("/api/probe", s.handleProbe)

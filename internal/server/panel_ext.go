@@ -18,6 +18,7 @@ import (
 	"github.com/VoidStudioos/bridgemesh/internal/bundle"
 	"github.com/VoidStudioos/bridgemesh/internal/config"
 	"github.com/VoidStudioos/bridgemesh/internal/modes"
+	"github.com/VoidStudioos/bridgemesh/internal/xhttpsplit"
 )
 
 const sessionCookieName = "vt_session"
@@ -353,4 +354,58 @@ func (s *Server) handleBlackoutApply(w http.ResponseWriter, r *http.Request) {
 		"tunnel":      t,
 		"start_error": startErr,
 	})
+}
+
+func (s *Server) handleXHTTPSplitBuild(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		RawLink string         `json:"raw_link"`
+		Spec    xhttpsplit.Spec `json:"spec"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json: " + err.Error()})
+		return
+	}
+	cfg := s.store.Get()
+	if req.Spec.IranHost == "" && cfg.PublicAddr != "" {
+		req.Spec.IranHost = cfg.PublicAddr
+	}
+	if req.Spec.ForeignIP == "" && cfg.PeerAddr != "" {
+		req.Spec.ForeignIP = strings.Split(cfg.PeerAddr, ":")[0]
+	}
+	sp := req.Spec
+	if strings.TrimSpace(req.RawLink) != "" {
+		iranOvr := ""
+		if sp.IranHost != "" {
+			if sp.IranPort > 0 {
+				iranOvr = fmt.Sprintf("%s:%d", sp.IranHost, sp.IranPort)
+			} else {
+				iranOvr = sp.IranHost
+			}
+		}
+		forOvr := ""
+		if sp.ForeignIP != "" {
+			if sp.ForeignPort > 0 {
+				forOvr = fmt.Sprintf("%s:%d", sp.ForeignIP, sp.ForeignPort)
+			} else {
+				forOvr = sp.ForeignIP
+			}
+		}
+		parsed, err := xhttpsplit.ParseVLESS(req.RawLink, iranOvr, forOvr)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		sp = parsed
+	}
+	out, err := xhttpsplit.Build(sp)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.addLog("INFO", "", fmt.Sprintf("Generated XHTTP Upload-Iran/Direct-DL links (%s:%d -> %s:%d)", out.Spec.IranHost, out.Spec.IranPort, out.Spec.ForeignIP, out.Spec.ForeignPort))
+	writeJSON(w, http.StatusOK, out)
 }

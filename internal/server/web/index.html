@@ -218,6 +218,7 @@
       <button class="tab" data-v="cfscan" onclick="go('cfscan')">کلودفلر و SNI</button>
       <button class="tab" data-v="spoof" onclick="go('spoof')">اسپوفینگ دیتا</button>
       <button class="tab" data-v="blackout" onclick="go('blackout'); loadBlackoutProfiles()">قطعی و نت ملی (Resolver)</button>
+      <button class="tab" data-v="xsplit" onclick="go('xsplit'); initXSplitDefaults()">آپلود ایران / دانلود مستقیم</button>
       <button class="tab" data-v="catalog" onclick="go('catalog')">کاتالوگ ۵۴ حالت</button>
       <button class="tab" data-v="logs" onclick="go('logs'); loadLogs()">لاگ زنده</button>
       <button class="tab" data-v="settings" onclick="go('settings')">تنظیمات و بکاپ</button>
@@ -416,6 +417,58 @@
           </table>
         </div>
         <pre id="boGuide" class="mono" style="margin-top:12px">راهنمای خودکار خط اضطراری DNS Tunnel (dnstt) پس از اسکن ریزالورها اینجا ساخته می‌شود.</pre>
+      </div>
+    </section>
+
+    <!-- 2.8. UPLOAD VIA IRAN / DIRECT DOWNLOAD (XHTTP SPLIT) -->
+    <section id="v-xsplit" class="view">
+      <div class="card">
+        <h2>کانفیگ‌ساز و مبدل «فقط آپلود از ایران + دانلود مستقیم از خارج» (VLESS XHTTP Split)</h2>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">
+          آپلود کاربر از تانل ایران شلتر عبور می‌کند ولی دانلود مستقیم از سرور خارج به کاربر برمی‌گردد؛ مصرف ترافیک دانلود و CPU سرور ایران تقریباً صفر می‌شود.
+        </p>
+        <div style="display:grid;gap:8px;margin-bottom:10px">
+          <input id="xsRawLink" placeholder="اختیاری: لینک vless:// فعلی (XHTTP) خودت را اینجا بچسبان تا خودکار تبدیل شود..." dir="ltr" />
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <input id="xsIranHost" placeholder="آدرس ایران شلتر (مثلاً 87.107.206.174)" style="flex:1;min-width:170px" dir="ltr" />
+          <input id="xsIranPort" type="number" value="11111" style="width:100px" title="پورت ایران" dir="ltr" />
+          <input id="xsForeignIP" placeholder="IP سرور خارج (مثلاً 188.119.101.95)" style="flex:1;min-width:170px" dir="ltr" />
+          <input id="xsForeignPort" type="number" value="11111" style="width:100px" title="پورت خارج" dir="ltr" />
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <select id="xsSec">
+            <option value="reality" selected>REALITY</option>
+            <option value="tls">TLS</option>
+            <option value="none">None</option>
+          </select>
+          <input id="xsSni" value="www.microsoft.com" placeholder="SNI (مثلاً www.microsoft.com)" style="width:190px" dir="ltr" />
+          <input id="xsPath" value="/vt-split" placeholder="مسیر XHTTP" style="width:130px" dir="ltr" />
+          <input id="xsPbk" placeholder="REALITY PublicKey (pbk)" style="flex:1;min-width:190px" dir="ltr" />
+          <input id="xsSid" placeholder="ShortId (sid)" style="width:120px" dir="ltr" />
+          <button class="btn btn-primary" onclick="buildXSplit()">ساخت لینک‌ها و کانفیگ</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <h2 style="margin:0">۱. لینک اصلی (آپلود از ایران شلتر + دانلود مستقیم از خارج) + لینک یدک</h2>
+          <div class="row">
+            <button class="btn btn-primary btn-sm" onclick="copyById('xsDirectOut')">کپی لینک Direct-DL</button>
+            <button class="btn btn-sm" onclick="copyById('xsBackupOut')">کپی لینک یدک (کامل ایران)</button>
+          </div>
+        </div>
+        <pre id="xsDirectOut" class="mono">پس از کلیک روی «ساخت لینک‌ها و کانفیگ»، لینک Direct-DL اینجا ساخته می‌شود.</pre>
+        <pre id="xsBackupOut" class="mono" style="margin-top:8px">لینک یدک (۱۰۰٪ از ایران) اینجا ساخته می‌شود.</pre>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <h2 style="margin:0">۲. اینباند سرور خارج (Xray / PasarGuard Core) + راهنمای PasarGuard 5.3+</h2>
+          <button class="btn btn-sm" onclick="copyById('xsInboundOut')">کپی Inbound JSON</button>
+        </div>
+        <pre id="xsInboundOut" class="mono">اینباند Xray سرور خارج اینجا نمایش داده می‌شود.</pre>
+        <pre id="xsGuideOut" class="mono" style="margin-top:8px;direction:rtl;text-align:right">راهنمای ۳ هاست در PasarGuard اینجا نمایش داده می‌شود.</pre>
       </div>
     </section>
 
@@ -1068,6 +1121,44 @@
       if (!ips) return toast('ریزالور RECURSIVE_OK یافت نشد.');
       try { await navigator.clipboard.writeText(ips); toast('IP ریزالورهای سالم کپی شد.'); }
       catch { toast('کپی ناموفق بود.'); }
+    }
+
+    function initXSplitDefaults() {
+      const ir = document.getElementById('xsIranHost');
+      const fr = document.getElementById('xsForeignIP');
+      if (ir && !ir.value && lastStatus.public_addr) ir.value = lastStatus.public_addr;
+      if (fr && !fr.value && lastStatus.peer_addr) fr.value = lastStatus.peer_addr.split(':')[0];
+    }
+    async function buildXSplit() {
+      initXSplitDefaults();
+      const payload = {
+        raw_link: document.getElementById('xsRawLink').value.trim(),
+        spec: {
+          iran_host: document.getElementById('xsIranHost').value.trim(),
+          iran_port: parseInt(document.getElementById('xsIranPort').value || '11111', 10),
+          foreign_ip: document.getElementById('xsForeignIP').value.trim(),
+          foreign_port: parseInt(document.getElementById('xsForeignPort').value || '11111', 10),
+          security: document.getElementById('xsSec').value,
+          sni: document.getElementById('xsSni').value.trim(),
+          path: document.getElementById('xsPath').value.trim(),
+          pbk: document.getElementById('xsPbk').value.trim(),
+          sid: document.getElementById('xsSid').value.trim(),
+          remark: 'Shelter-UploadOnly'
+        }
+      };
+      const d = await fetch('/api/xhttp-split/build', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+      }).then(r => r.json());
+      if (d.error) return toast('خطا: ' + d.error);
+      document.getElementById('xsDirectOut').textContent = d.direct_download_link;
+      document.getElementById('xsBackupOut').textContent = d.backup_iran_link;
+      document.getElementById('xsInboundOut').textContent = d.server_inbound_json;
+      document.getElementById('xsGuideOut').textContent = d.pasarguard_guide_fa;
+      toast('هر دو لینک و کانفیگ سرور ساخته شد!');
+    }
+    async function copyById(id) {
+      try { await navigator.clipboard.writeText(document.getElementById(id).textContent); toast('کپی شد.'); }
+      catch { toast('کپی دستی انجام دهید.'); }
     }
 
     checkAuth().then(() => { loadAll(); refreshTel(); });
