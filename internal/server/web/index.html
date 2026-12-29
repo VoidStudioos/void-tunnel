@@ -217,6 +217,7 @@
       <button class="tab" data-v="bench" onclick="go('bench')">اسکنر و بنچمارک</button>
       <button class="tab" data-v="cfscan" onclick="go('cfscan')">کلودفلر و SNI</button>
       <button class="tab" data-v="spoof" onclick="go('spoof')">اسپوفینگ دیتا</button>
+      <button class="tab" data-v="blackout" onclick="go('blackout'); loadBlackoutProfiles()">قطعی و نت ملی (Resolver)</button>
       <button class="tab" data-v="catalog" onclick="go('catalog')">کاتالوگ ۵۴ حالت</button>
       <button class="tab" data-v="logs" onclick="go('logs'); loadLogs()">لاگ زنده</button>
       <button class="tab" data-v="settings" onclick="go('settings')">تنظیمات و بکاپ</button>
@@ -373,6 +374,48 @@
         </div>
         <div id="spSummary" style="font-size:12px;color:var(--down)">آماده برای تست تبدیل واقعی بسته و تأیید Round-Trip.</div>
         <pre id="spHex" class="mono" style="margin-top:10px">هنوز تستی اجرا نشده.</pre>
+      </div>
+    </section>
+
+    <!-- 2.7. IRAN BLACKOUT & NIN RESOLVER WORKBENCH -->
+    <section id="v-blackout" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <h2 style="margin:0">تشخیص ۴ لایه قطعی اینترنت / نت ملی و اسکنر ریزالورهای ایران</h2>
+          <div class="row">
+            <button class="btn btn-primary" onclick="runBlackoutCheck()">تشخیص کامل وضعیت شبکه</button>
+            <button class="btn" onclick="runResolverScan()">اسکن ۲۱+ ریزالور ایران</button>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <input id="boCustom" placeholder="ریزالورهای دلخواه با کاما (مثلاً 10.202.10.10, 178.22.122.100)" style="flex:1;min-width:230px" dir="ltr" />
+          <input id="boDomain" value="t.yourdomain.com" placeholder="دامنه NS برای راهنمای dnstt" style="width:210px" dir="ltr" />
+        </div>
+        <div id="boSummary" style="font-size:12.5px;color:var(--down)">آماده. روی «تشخیص کامل وضعیت شبکه» بزنید تا وضعیت IPv4، IPv6 و Recursion واقعی ریزالورهای داخلی بررسی شود.</div>
+      </div>
+
+      <div class="card">
+        <h2>پروفایل‌های آماده بقا در قطعی و فیلترینگ شدید (اعمال ۱-کلیکی روی پورت امن)</h2>
+        <div class="row" style="margin-bottom:10px">
+          <input id="boCtrlPort" type="number" value="18443" style="width:120px" title="پورت کنترل امن" dir="ltr" />
+          <input id="boFwdPort" value="18080=18080" style="width:160px" title="پورت فوروارد تست" dir="ltr" />
+          <span style="font-size:11.5px;color:var(--muted)">پورت‌های پیش‌فرض بالا با nginx / xray / backpack تداخل ندارند.</span>
+        </div>
+        <div id="boProfiles" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px"></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">نتایج ممیزی ریزالورهای DNS (تشخیص Recursion واقعی به خارج و مسمومیت ۱۰.۱۰.۳۴.*)</h2>
+          <button class="btn btn-sm" onclick="copyTunnelReadyResolvers()">کپی ریزالورهای RECURSIVE_OK</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>#</th><th>IP ریزالور</th><th>سرویس‌دهنده</th><th>وضعیت</th><th>پینگ</th><th>تانل DNS</th><th>توضیح فنی</th></tr></thead>
+            <tbody id="boResBody"><tr><td colspan="7" style="color:var(--muted)">هنوز اسکن ریزالور اجرا نشده.</td></tr></tbody>
+          </table>
+        </div>
+        <pre id="boGuide" class="mono" style="margin-top:12px">راهنمای خودکار خط اضطراری DNS Tunnel (dnstt) پس از اسکن ریزالورها اینجا ساخته می‌شود.</pre>
       </div>
     </section>
 
@@ -945,6 +988,86 @@
     async function doLogout() {
       await fetch('/api/auth/logout', { method: 'POST' });
       await checkAuth();
+    }
+
+    let lastBoResolvers = [];
+    async function loadBlackoutProfiles() {
+      const box = document.getElementById('boProfiles');
+      if (!box || box.dataset.loaded === '1') return;
+      try {
+        const list = await fetch('/api/blackout/profiles').then(r => r.json());
+        box.dataset.loaded = '1';
+        box.innerHTML = (list || []).map(p => `
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;display:grid;gap:7px">
+            <strong style="font-size:12.5px;color:var(--up)">${p.name}</strong>
+            <div style="font-size:11.5px;color:var(--muted);line-height:1.5">${p.scenario_fa}</div>
+            <div class="chip mono">Mode: ${p.mode_id} | Preset: ${p.preset}</div>
+            <button class="btn btn-primary btn-sm" onclick="applyBlackoutProfile('${p.id}')">اعمال این پروفایل</button>
+          </div>`).join('');
+      } catch {}
+    }
+    function renderBoResolvers(rows, guide) {
+      lastBoResolvers = rows || [];
+      const tb = document.getElementById('boResBody');
+      if (tb) {
+        tb.innerHTML = lastBoResolvers.length ? lastBoResolvers.map((r, i) => `
+          <tr>
+            <td class="mono">${i + 1}</td>
+            <td class="mono" dir="ltr" style="text-align:left">${r.ip}</td>
+            <td>${r.name} <span style="color:var(--muted);font-size:11px">(${r.provider})</span></td>
+            <td><span class="chip ${r.status === 'RECURSIVE_OK' ? 'ok' : ''}">${r.status}</span></td>
+            <td class="mono">${r.rtt_ms > 0 ? r.rtt_ms.toFixed(1) + ' ms' : '-'}</td>
+            <td>${r.tunnel_ready ? '✅ آماده' : '❌'}</td>
+            <td style="font-size:11.5px;color:var(--muted)">${r.note || '-'}</td>
+          </tr>`).join('') : '<tr><td colspan="7">موردی یافت نشد.</td></tr>';
+      }
+      if (guide) document.getElementById('boGuide').textContent = guide;
+    }
+    async function runBlackoutCheck() {
+      const sum = document.getElementById('boSummary');
+      sum.textContent = 'در حال بررسی ۴ لایه (داخلی، سرور خارج، IPv4/IPv6 بین‌الملل و Recursion واقعی ریزالورها)...';
+      await loadBlackoutProfiles();
+      try {
+        const d = await fetch('/api/blackout/check').then(r => r.json());
+        sum.innerHTML = `<span class="chip ${d.peer_ipv4_reachable || d.recursive_resolvers > 0 ? 'ok' : ''} mono">${d.condition}</span> ` +
+          `<b>${d.summary_fa}</b> (ریزالورهای دارای Recursion به خارج: <b>${d.recursive_resolvers}</b> | پروفایل پیشنهادی: <code class="mono">${d.recommended_profile}</code>)`;
+        renderBoResolvers(d.top_resolvers, d.dns_tunnel_guide);
+        toast('تشخیص وضعیت شبکه انجام شد.');
+      } catch { sum.textContent = 'خطا در اجرای تشخیص شبکه.'; }
+    }
+    async function runResolverScan() {
+      const sum = document.getElementById('boSummary');
+      const custom = encodeURIComponent(document.getElementById('boCustom').value.trim());
+      const domain = encodeURIComponent(document.getElementById('boDomain').value.trim() || 't.yourdomain.com');
+      sum.textContent = 'در حال اسکن موازی ریزالورهای ایران و تست کوئری تصادفی Uncached...';
+      try {
+        const d = await fetch(`/api/blackout/resolvers?custom=${custom}&domain=${domain}`).then(r => r.json());
+        const okCnt = (d.resolvers || []).filter(r => r.tunnel_ready).length;
+        sum.textContent = `اسکن کامل شد: ${okCnt} ریزالور دارای Recursion واقعی به NS خارج هستند (مناسب تانل DNS در نت ملی).`;
+        renderBoResolvers(d.resolvers, d.dns_tunnel_guide);
+        toast(`${okCnt} ریزالور سالم پیدا شد.`);
+      } catch { sum.textContent = 'خطا در اسکن ریزالورها.'; }
+    }
+    async function applyBlackoutProfile(profileId) {
+      const ctrl = parseInt(document.getElementById('boCtrlPort').value || '18443', 10);
+      const fwd = document.getElementById('boFwdPort').value.trim() || '18080=18080';
+      const r = await fetch('/api/blackout/apply', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ profile_id: profileId, control_port: ctrl, forward_port: fwd })
+      }).then(x => x.json());
+      if (r.ok) {
+        toast('پروفایل بقا ساخته و فعال شد! از نقشه مسیر دستور جفت‌کانفیگ را کپی کنید.');
+        await loadAll(); go('matrix');
+      } else {
+        toast('ساخته شد (پیام استارت: ' + (r.start_error || r.error) + ')');
+        await loadAll();
+      }
+    }
+    async function copyTunnelReadyResolvers() {
+      const ips = lastBoResolvers.filter(r => r.tunnel_ready).map(r => r.ip).join('\n');
+      if (!ips) return toast('ریزالور RECURSIVE_OK یافت نشد.');
+      try { await navigator.clipboard.writeText(ips); toast('IP ریزالورهای سالم کپی شد.'); }
+      catch { toast('کپی ناموفق بود.'); }
     }
 
     checkAuth().then(() => { loadAll(); refreshTel(); });

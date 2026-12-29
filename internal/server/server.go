@@ -129,6 +129,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/logs", s.handleLogs)
 	s.mux.HandleFunc("/api/backup/restore", s.handleBackupRestore)
 
+	// Iran Blackout / NIN Diagnostics, Domestic Recursive DNS Resolver Audit & Survival Profiles
+	s.mux.HandleFunc("/api/blackout/check", s.handleBlackoutCheck)
+	s.mux.HandleFunc("/api/blackout/resolvers", s.handleBlackoutResolvers)
+	s.mux.HandleFunc("/api/blackout/profiles", s.handleBlackoutProfiles)
+	s.mux.HandleFunc("/api/blackout/apply", s.handleBlackoutApply)
+
 	// Legacy & Utility Endpoints
 	s.mux.HandleFunc("/api/probe", s.handleProbe)
 	s.mux.HandleFunc("/api/watchdog/history", s.handleHistory)

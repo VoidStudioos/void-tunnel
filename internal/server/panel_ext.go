@@ -14,7 +14,10 @@ import (
 	"time"
 
 	"github.com/VoidStudioos/bridgemesh/internal/backup"
+	"github.com/VoidStudioos/bridgemesh/internal/blackout"
+	"github.com/VoidStudioos/bridgemesh/internal/bundle"
 	"github.com/VoidStudioos/bridgemesh/internal/config"
+	"github.com/VoidStudioos/bridgemesh/internal/modes"
 )
 
 const sessionCookieName = "vt_session"
@@ -213,5 +216,141 @@ func (s *Server) handleTunnelPairCmd(w http.ResponseWriter, cfg config.Config, t
 	writeJSON(w, http.StatusOK, map[string]string{
 		"command": cmd,
 		"json":    string(b),
+	})
+}
+
+func (s *Server) handleBlackoutCheck(w http.ResponseWriter, _ *http.Request) {
+	cfg := s.store.Get()
+	rep := blackout.DetectCondition(cfg.PeerAddr)
+	s.addLog("INFO", "", fmt.Sprintf("Blackout diagnosis: %s (recursive resolvers=%d)", rep.Condition, rep.RecursiveResolvers))
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) handleBlackoutResolvers(w http.ResponseWriter, r *http.Request) {
+	var custom []string
+	if raw := strings.TrimSpace(r.URL.Query().Get("custom")); raw != "" {
+		for _, p := range strings.Split(raw, ",") {
+			if ip := strings.TrimSpace(p); ip != "" {
+				custom = append(custom, ip)
+			}
+		}
+	}
+	res := blackout.ScanResolvers(custom, 1800*time.Millisecond)
+	cfg := s.store.Get()
+	foreignIP := strings.Split(cfg.PeerAddr, ":")[0]
+	domain := strings.TrimSpace(r.URL.Query().Get("domain"))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"resolvers":         res,
+		"dns_tunnel_guide":  blackout.RenderDNSTunnelGuide(foreignIP, domain, res),
+	})
+}
+
+func (s *Server) handleBlackoutProfiles(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, blackout.Profiles)
+}
+
+func (s *Server) handleBlackoutApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var req struct {
+		ProfileID   string `json:"profile_id"`
+		ControlPort int    `json:"control_port"`
+		ForwardPort string `json:"forward_port"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	var prof *blackout.SurvivalProfile
+	for i := range blackout.Profiles {
+		if blackout.Profiles[i].ID == req.ProfileID {
+			prof = &blackout.Profiles[i]
+			break
+		}
+	}
+	if prof == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown profile_id"})
+		return
+	}
+	cfg := s.store.Get()
+	remoteIP := strings.Split(strings.TrimSpace(cfg.PeerAddr), ":")[0]
+	if remoteIP == "" {
+		remoteIP = "127.0.0.1"
+	}
+	ctrlPort := req.ControlPort
+	if ctrlPort <= 0 || ctrlPort > 65535 {
+		ctrlPort = 18443
+	}
+	fwd := strings.TrimSpace(req.ForwardPort)
+	if fwd == "" {
+		fwd = "18080=18080"
+	}
+	m, ok := modes.Find(prof.ModeID)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode not found: " + prof.ModeID})
+		return
+	}
+	tok, _ := bundle.GenerateToken(16)
+	tunID := "blackout-" + prof.ID
+	t := config.Tunnel{
+		ID:           tunID,
+		Name:         "Blackout • " + m.Name,
+		ModeID:       m.ID,
+		Driver:       m.Engine,
+		Direction:    m.Direction,
+		Transport:    m.Transport,
+		Cover:        m.Cover,
+		Preset:       prof.Preset,
+		NativeLive:   m.NativeRunnable,
+		PoolSize:     prof.PoolSize,
+		Enabled:      true,
+		Priority:     1,
+		RemoteAddr:   remoteIP,
+		ControlPort:  ctrlPort,
+		ForwardPorts: []string{fwd},
+		Token:        tok,
+		UpdatedAt:    time.Now().UTC(),
+	}
+	s.runner.Stop(tunID)
+	_ = s.store.Update(func(c *config.Config) {
+		c.AutoFailover = true
+		replaced := false
+		for i := range c.Tunnels {
+			if c.Tunnels[i].ID == tunID {
+				t.Token = c.Tunnels[i].Token
+				if t.Token == "" {
+					t.Token = tok
+				}
+				c.Tunnels[i] = t
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			c.Tunnels = append(c.Tunnels, t)
+		}
+	})
+	// Re-read saved tunnel token in case existing tunnel was updated
+	for _, st := range s.store.Get().Tunnels {
+		if st.ID == tunID {
+			t = st
+			break
+		}
+	}
+	var startErr string
+	if t.NativeLive {
+		if err := s.startNativeTunnel(cfg.Role, t); err != nil {
+			startErr = err.Error()
+			s.addLog("ERROR", tunID, "Blackout profile start error: "+startErr)
+		} else {
+			s.addLog("INFO", tunID, "Applied blackout profile: "+prof.ID)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          startErr == "",
+		"tunnel":      t,
+		"start_error": startErr,
 	})
 }
