@@ -398,6 +398,60 @@ func All() []ModeSpec {
 			NativeRunnable: true, NativeDirection: dataplane.DirectionReverse, NativeWire: dataplane.WireChameleon,
 			SummaryFA: "ایده‌ی اختصاصی Bridge: چرخش بدون قطع و غیرتکراری بین ۶ پوشش AES-256-GCM برای جلوگیری از شناسایی جریان‌های طولانی.",
 		},
+		{
+			ID: "bm-rev-tcpmux", Priority: 58, Engine: "bridgemesh",
+			Name: "Reverse TCP-Mux + Native UDP (Stealth AEAD)", Direction: "reverse",
+			Transport: "tcpmux", Cover: "stealth-mux", DPILevel: "extreme",
+			NativeRunnable: true, NativeDirection: dataplane.DirectionReverse, NativeWire: dataplane.WireTCPMux,
+			SummaryFA: "مالتی‌پلکس واقعی صدها کاربر روی ۱ تا ۴ اتصال رمزنگاری‌شده Stealth AEAD + عبور خودکار UDP برای گیم و تماس صوتی.",
+		},
+		{
+			ID: "bm-rev-wssmux", Priority: 59, Engine: "bridgemesh",
+			Name: "Reverse WSS-Mux + Native UDP (TLS 1.3 + WS)", Direction: "reverse",
+			Transport: "wssmux", Cover: "tls13-ws-mux", DPILevel: "high",
+			NativeRunnable: true, NativeDirection: dataplane.DirectionReverse, NativeWire: dataplane.WireWSSMux,
+			SummaryFA: "مالتی‌پلکس معکوس روی TLS 1.3 + WebSocket همراه با فوروارد بومی UDP و زمان‌بندی منصفانه بسته‌های کوچک.",
+		},
+		{
+			ID: "bm-dir-tcpmux", Priority: 60, Engine: "bridgemesh",
+			Name: "Direct TCP-Mux + Native UDP (Stealth AEAD)", Direction: "direct",
+			Transport: "tcpmux", Cover: "stealth-mux", DPILevel: "extreme",
+			NativeRunnable: true, NativeDirection: dataplane.DirectionDirect, NativeWire: dataplane.WireTCPMux,
+			SummaryFA: "مالتی‌پلکس مستقیم (ایران←خارج) بدون هندشیک اضافه به ازای هر کاربر + پشتیبانی کامل UDP.",
+		},
+		{
+			ID: "bm-dir-wssmux", Priority: 61, Engine: "bridgemesh",
+			Name: "Direct WSS-Mux + Native UDP (TLS 1.3 + WS)", Direction: "direct",
+			Transport: "wssmux", Cover: "tls13-ws-mux", DPILevel: "high",
+			NativeRunnable: true, NativeDirection: dataplane.DirectionDirect, NativeWire: dataplane.WireWSSMux,
+			SummaryFA: "مالتی‌پلکس مستقیم روی پوشش HTTPS/WSS برای صدها اتصال هم‌زمان.",
+		},
+		{
+			ID: "bm-rev-plain", Priority: 62, Engine: "bridgemesh",
+			Name: "Reverse TCP-PLAIN (Zero-Copy Splice • EZTunnel 0.18 Style)", Direction: "reverse",
+			Transport: "tcp-plain", Cover: "hmac-zero-copy", DPILevel: "low",
+			NativeRunnable: true, NativeDirection: dataplane.DirectionReverse, NativeWire: dataplane.WirePlain,
+			SummaryFA: "الهام از EZTunnel v0.18.0: احراز هویت HMAC در شروع و انتقال مستقیم بدون رمزنگاری تکراری (Splice کرنل لینوکس با حداقل مصرف CPU؛ فقط برای ترافیک دارای TLS/REALITY داخلی).",
+		},
+		{
+			ID: "bm-dir-plain", Priority: 63, Engine: "bridgemesh",
+			Name: "Direct TCP-PLAIN (Zero-Copy Splice • EZTunnel 0.18 Style)", Direction: "direct",
+			Transport: "tcp-plain", Cover: "hmac-zero-copy", DPILevel: "low",
+			NativeRunnable: true, NativeDirection: dataplane.DirectionDirect, NativeWire: dataplane.WirePlain,
+			SummaryFA: "حالت مستقیم TCP-PLAIN با کمترین مصرف پردازنده برای اینباندهای دارای رمزنگاری داخلی (REALITY / TLS).",
+		},
+		{
+			ID: "ez-rev-tcpmux", Priority: 64, Engine: "eztunnel",
+			Name: "EZTunnel v0.18 Reverse TCPMUX (Noise IK + UDP)", Direction: "reverse",
+			Transport: "tcpmux", Cover: "noise-ik", DPILevel: "high",
+			SummaryFA: "اجرای باینری خارجی EZTunnel v0.18.0 با احراز هویت Noise IK، مالتی‌پلکس ۸۱۹۲ کاربر و UDP خودکار.",
+		},
+		{
+			ID: "ez-rev-rawtls", Priority: 65, Engine: "eztunnel",
+			Name: "EZTunnel v0.18 Reverse RAW-TLS + FEC", Direction: "reverse",
+			Transport: "raw-tls", Cover: "fec-raw-tls", DPILevel: "extreme",
+			SummaryFA: "اجرای باینری خارجی EZTunnel v0.18.0 در حالت بسته‌های خام شبیه مرورگر TLS همراه با تصحیح خطا (FEC).",
+		},
 	}
 }
 
@@ -537,6 +591,19 @@ mux_con = 2
 skip_optz = true
 connection_pool = 8
 `, hubIP, controlPort, m.Transport, token)
+
+	case "eztunnel":
+		ezRole := map[bool]string{true: "iran", false: "foreign"}[isHub]
+		return fmt.Sprintf(`# EZTunnel v0.18.0 External Managed Config (%s)
+{
+  "role": %q,
+  "direction": %q,
+  "transport": %q,
+  "peer": "%s:%d",
+  "ready_connections": 16,
+  "ports": [%s]
+}
+`, m.Name, ezRole, m.Direction, m.Transport, hubIP, controlPort, strings.Join(quotedPorts, ", "))
 
 	default:
 		return fmt.Sprintf("# Mode: %s (%s / %s)\n# Role: %s | Peer: %s:%d | Ports: %v\n",

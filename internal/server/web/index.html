@@ -219,7 +219,9 @@
       <button class="tab" data-v="spoof" onclick="go('spoof')">اسپوفینگ دیتا</button>
       <button class="tab" data-v="blackout" onclick="go('blackout'); loadBlackoutProfiles()">قطعی و نت ملی (Resolver)</button>
       <button class="tab" data-v="xsplit" onclick="go('xsplit'); initXSplitDefaults()">آپلود ایران / دانلود مستقیم</button>
-      <button class="tab" data-v="catalog" onclick="go('catalog')">کاتالوگ ۵۴ حالت</button>
+      <button class="tab" data-v="engines" onclick="go('engines'); loadEnginesTab()">موتورهای خارجی و GRE</button>
+      <button class="tab" data-v="cloud" onclick="go('cloud'); loadCloudTab()">فروش، DNS آروان و پاسارگارد</button>
+      <button class="tab" data-v="catalog" onclick="go('catalog')">کاتالوگ ۶۵ حالت</button>
       <button class="tab" data-v="logs" onclick="go('logs'); loadLogs()">لاگ زنده</button>
       <button class="tab" data-v="settings" onclick="go('settings')">تنظیمات و بکاپ</button>
       <button id="btnLogout" class="tab" style="display:none;color:#fca5a5" onclick="doLogout()">خروج</button>
@@ -472,6 +474,124 @@
       </div>
     </section>
 
+    <!-- 2.9. EXTERNAL ENGINES (EZTUNNEL v0.18 / BACKHAUL / RATHOLE / XRAY) & LIVE KERNEL GRE -->
+    <section id="v-engines" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <h2 style="margin:0">۱. نصب و اجرای ۱-کلیکی موتورهای خارجی (EZTunnel v0.18.0 • Backhaul • Rathole • Xray)</h2>
+          <button class="btn btn-sm" onclick="loadEnginesTab()">تازه‌سازی</button>
+        </div>
+        <div id="engGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px"></div>
+      </div>
+
+      <div class="card">
+        <h2>۲. اجرای زنده پردازش موتور خارجی (با مدیریت PID و لاگ)</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="ejId" value="ext-job-1" placeholder="شناسه سرویس" style="width:130px" dir="ltr" />
+          <select id="ejEng">
+            <option value="eztunnel">EZTunnel v0.18.0</option>
+            <option value="backhaul">Backhaul v0.6.5</option>
+            <option value="rathole">Rathole v0.5.0</option>
+            <option value="xray">Xray-core</option>
+          </select>
+          <input id="ejExt" value=".toml" placeholder="پسوند (.toml / .json)" style="width:110px" dir="ltr" />
+          <button class="btn btn-primary" onclick="startExtJob()">اجرای زنده</button>
+          <button class="btn btn-danger" onclick="stopExtJob()">توقف</button>
+        </div>
+        <textarea id="ejCfg" rows="4" placeholder="محتوای کانفیگ موتور خارجی (می‌توانید از کاتالوگ ۶۵ حالت کپی کنید)..." dir="ltr" style="width:100%;background:#07080b;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px"></textarea>
+        <pre id="ejJobsOut" class="mono" style="margin-top:8px">هنوز پردازش خارجی فعالی ثبت نشده.</pre>
+      </div>
+
+      <div class="card">
+        <h2>۳. اجرای مستقیم رابط کرنل لینوکس (GRE / 6to4 / 4in6 با MTU 1380 بدون Shell Injection)</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="greIf" value="vtgre0" placeholder="نام اینترفیس" style="width:110px" dir="ltr" />
+          <select id="greMode">
+            <option value="direct">Direct GRE (IPv4 Proto 47)</option>
+            <option value="6to4">6to4 (SIT Proto 41)</option>
+            <option value="4in6">4in6 (ip6gre over IPv6)</option>
+          </select>
+          <input id="greLocal" placeholder="IP عمومی این سرور" style="flex:1;min-width:150px" dir="ltr" />
+          <input id="greRemote" placeholder="IP عمومی سرور مقابل" style="flex:1;min-width:150px" dir="ltr" />
+          <input id="greCidr" value="10.77.0.1/30" placeholder="آی‌پی داخلی /30" style="width:130px" dir="ltr" />
+          <label class="chip" style="cursor:pointer"><input id="greDry" type="checkbox" /> Dry-Run</label>
+          <button class="btn btn-primary" onclick="applyGRE('apply')">ایجاد و بالا آوردن GRE</button>
+          <button class="btn btn-danger" onclick="applyGRE('remove')">حذف GRE</button>
+        </div>
+        <pre id="greOut" class="mono">دستورات iproute2 و وضعیت اجرا اینجا نمایش داده می‌شود.</pre>
+      </div>
+    </section>
+
+    <!-- 2.10. CUSTOMERS QUOTA, ARVAN/CF DNS FAILOVER & PASARGUARD API -->
+    <section id="v-cloud" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">۱. Failover خودکار DNS (آروان کلود ضد نت ملی + کلودفلر + Webhook با Hysteresis)</h2>
+          <button class="btn btn-sm" onclick="evalDNSNow()">تست و سوییچ فوری</button>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <select id="dfProv">
+            <option value="arvancloud">ArvanCloud (فعال در نت ملی)</option>
+            <option value="cloudflare">Cloudflare v4</option>
+            <option value="webhook">Webhook سفارشی</option>
+          </select>
+          <input id="dfDomain" placeholder="دامنه یا ZoneID (مثلاً example.ir)" style="width:170px" dir="ltr" />
+          <input id="dfRecId" placeholder="Record ID (یا آدرس Webhook)" style="width:170px" dir="ltr" />
+          <input id="dfName" placeholder="نام رکورد (مثلاً ir1)" style="width:130px" dir="ltr" />
+          <input id="dfTok" type="password" placeholder="API Key / Bearer Token" style="flex:1;min-width:160px" dir="ltr" />
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <input id="dfPri" placeholder="IP سرور اصلی ایران" style="width:155px" dir="ltr" />
+          <input id="dfBak" placeholder="IP سرور بکاپ ایران" style="width:155px" dir="ltr" />
+          <input id="dfChk" placeholder="پورت چک سلامت (IP:443)" style="width:175px" dir="ltr" />
+          <button class="btn btn-primary" onclick="saveDNSRule()">افزودن قانون Failover</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>رکورد</th><th>پروایدر</th><th>IP فعال</th><th>وضعیت</th><th>آخرین بررسی</th><th>عملیات</th></tr></thead>
+            <tbody id="dfBody"><tr><td colspan="6" style="color:var(--muted)">هنوز قانونی ثبت نشده.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>۲. فروش تانل به مشتری‌ها (سهمیه حجم GB • سقف سرعت Mbps • تاریخ انقضا • کیت اتصال vtk1_)</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="cuName" placeholder="نام مشتری" style="width:140px" />
+          <input id="cuCtrl" type="number" value="19100" placeholder="پورت کنترل" style="width:105px" dir="ltr" />
+          <input id="cuPorts" value="2053=2053" placeholder="پورت‌ها (2053=2053)" style="width:150px" dir="ltr" />
+          <input id="cuGB" type="number" value="100" placeholder="سقف گیگ (0=نامحدود)" style="width:120px" dir="ltr" />
+          <input id="cuMbps" type="number" value="50" placeholder="سقف سرعت Mbps" style="width:120px" dir="ltr" />
+          <input id="cuDays" type="number" value="30" placeholder="تعداد روز" style="width:95px" dir="ltr" />
+          <button class="btn btn-primary" onclick="createCustomer()">ساخت اکانت مشتری</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>مشتری</th><th>پورت‌ها</th><th>مصرف / سقف</th><th>سرعت</th><th>انقضا</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+            <tbody id="cuBody"><tr><td colspan="7" style="color:var(--muted)">هنوز مشتری‌ای ثبت نشده.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>۳. اتصال مستقیم REST API به پنل PasarGuard (مشاهده نودها و تعویض امن آدرس هاست بدون دستکاری Core)</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="pgUrl" placeholder="آدرس پنل PasarGuard (مثلاً https://panel.example.com)" style="flex:1;min-width:220px" dir="ltr" />
+          <input id="pgUser" placeholder="نام کاربری ادمین" style="width:130px" dir="ltr" />
+          <input id="pgPass" type="password" placeholder="رمز یا API Token" style="width:150px" dir="ltr" />
+          <button class="btn btn-primary" onclick="savePasarGuard()">اتصال و بررسی وضعیت</button>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <input id="pgTag" placeholder="Inbound Tag (مثلاً VLESS_XHTTP_IN)" style="width:210px" dir="ltr" />
+          <input id="pgRem" placeholder="فیلتر Remark هاست (اختیاری)" style="width:170px" dir="ltr" />
+          <input id="pgNewIp" placeholder="IP جدید سرور ایران" style="width:160px" dir="ltr" />
+          <input id="pgNewPort" type="number" placeholder="پورت (اختیاری)" style="width:115px" dir="ltr" />
+          <button class="btn" onclick="switchPasarGuardHost()">تعویض آدرس Host در PasarGuard</button>
+        </div>
+        <pre id="pgOut" class="mono">هنوز به PasarGuard متصل نشده‌اید.</pre>
+      </div>
+    </section>
+
     <!-- 3. FULL CATALOG -->
     <section id="v-catalog" class="view">
       <div class="card">
@@ -697,6 +817,7 @@
           <div class="chip mono">Preset: ${t.preset || 'balance'} | Control: ${t.control_port} | Pool Ready: ${ls.pool_ready || 0}/${t.pool_size || 0}</div>
           <div class="chip mono">Forward: ${(t.forward_ports||[]).join(', ')} | Remote: ${t.remote_addr || '-'}</div>
           <div class="chip mono">Conns: ${ls.active_conns || 0} active / ${ls.total_conns || 0} total | RX: ${rxMB} MB | TX: ${txMB} MB</div>
+          <div class="chip mono">Mux: ${ls.mux_sessions || 0} sess / ${ls.mux_streams || 0} streams | UDP: ${ls.udp_flows || 0} flows / ${ls.udp_packets || 0} pkts</div>
           ${ls.last_error ? `<div class="chip mono" style="color:#fca5a5;border-color:rgba(248,113,113,0.4)">Last Error: ${ls.last_error}</div>` : ''}
           <div class="row">
             <button class="btn btn-primary" onclick="ctlTunnel('${t.id}','start')">شروع</button>
@@ -1159,6 +1280,211 @@
     async function copyById(id) {
       try { await navigator.clipboard.writeText(document.getElementById(id).textContent); toast('کپی شد.'); }
       catch { toast('کپی دستی انجام دهید.'); }
+    }
+
+    async function loadEnginesTab() {
+      const gl = document.getElementById('greLocal');
+      const gr = document.getElementById('greRemote');
+      if (gl && !gl.value && lastStatus.public_addr) gl.value = lastStatus.public_addr;
+      if (gr && !gr.value && lastStatus.peer_addr) gr.value = lastStatus.peer_addr.split(':')[0];
+      try {
+        const d = await fetch('/api/engines').then(r => r.json());
+        document.getElementById('engGrid').innerHTML = (d.engines || []).map(e => `
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;display:grid;gap:7px">
+            <div class="row" style="justify-content:space-between">
+              <strong style="color:var(--up)">${e.name}</strong>
+              <span class="chip ${e.installed ? 'ok' : ''} mono">${e.installed ? 'نصب‌شده' : 'نصب‌نشده'}</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted)">${e.summary_fa}</div>
+            <button class="btn ${e.installed ? '' : 'btn-primary'} btn-sm" onclick="installExtEngine('${e.id}')">${e.installed ? 'به‌روزرسانی / نصب مجدد' : 'دانلود و نصب ۱-کلیکی'}</button>
+          </div>`).join('');
+        document.getElementById('ejJobsOut').textContent = (d.jobs && d.jobs.length) ? JSON.stringify(d.jobs, null, 2) : 'هیچ پردازش خارجی فعالی در حال اجرا نیست.';
+      } catch {}
+    }
+    async function installExtEngine(id) {
+      toast(`در حال دانلود و بررسی چک‌سام ${id}...`);
+      const r = await fetch('/api/engines', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ action: 'install', engine_id: id })
+      }).then(x => x.json());
+      if (r.error) toast('خطا: ' + r.error);
+      else toast(`${r.name || id} با موفقیت نصب شد!`);
+      await loadEnginesTab();
+    }
+    async function startExtJob() {
+      const r = await fetch('/api/engines', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          action: 'start',
+          job: {
+            id: document.getElementById('ejId').value.trim() || 'ext-job-1',
+            engine_id: document.getElementById('ejEng').value,
+            config_ext: document.getElementById('ejExt').value.trim() || '.toml',
+            config_body: document.getElementById('ejCfg').value
+          }
+        })
+      }).then(x => x.json());
+      if (r.error) toast('خطا: ' + r.error);
+      else toast(`اجرا شد (PID: ${r.pid})`);
+      await loadEnginesTab();
+    }
+    async function stopExtJob() {
+      await fetch('/api/engines', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ action: 'stop', job: { id: document.getElementById('ejId').value.trim() || 'ext-job-1' } })
+      });
+      toast('متوقف شد.'); await loadEnginesTab();
+    }
+    async function applyGRE(act) {
+      const r = await fetch('/api/gre/live', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          action: act,
+          spec: {
+            iface: document.getElementById('greIf').value.trim(),
+            mode: document.getElementById('greMode').value,
+            local_ip: document.getElementById('greLocal').value.trim(),
+            remote_ip: document.getElementById('greRemote').value.trim(),
+            inner_cidr: document.getElementById('greCidr').value.trim(),
+            mtu: 1380,
+            dry_run: document.getElementById('greDry').checked
+          }
+        })
+      }).then(x => x.json());
+      document.getElementById('greOut').textContent = JSON.stringify(r, null, 2);
+      toast(r.error ? ('خطا: ' + r.error) : 'انجام شد.');
+    }
+
+    async function loadCloudTab() {
+      try {
+        const [rules, custs, pg] = await Promise.all([
+          fetch('/api/dns-failover').then(r => r.json()),
+          fetch('/api/customers').then(r => r.json()),
+          fetch('/api/pasarguard').then(r => r.json())
+        ]);
+        renderDNSRules(rules);
+        renderCustomers(custs);
+        if (pg && pg.config && pg.config.base_url && !document.getElementById('pgUrl').value) {
+          document.getElementById('pgUrl').value = pg.config.base_url;
+          document.getElementById('pgUser').value = pg.config.username || '';
+        }
+        document.getElementById('pgOut').textContent = JSON.stringify(pg, null, 2);
+      } catch {}
+    }
+    function renderDNSRules(rows) {
+      const tb = document.getElementById('dfBody');
+      if (!tb) return;
+      tb.innerHTML = (rows && rows.length) ? rows.map(r => `
+        <tr>
+          <td class="mono">${r.record_name}.${r.zone_domain}</td>
+          <td>${r.provider}</td>
+          <td class="mono">${r.current_ip}</td>
+          <td><span class="chip ${r.state === 'primary' ? 'ok' : ''}">${r.state}</span></td>
+          <td class="mono" style="font-size:11px">${r.last_check_at || '-'}</td>
+          <td><button class="btn btn-danger btn-sm" onclick="delDNSRule('${r.id}')">حذف</button></td>
+        </tr>`).join('') : '<tr><td colspan="6" style="color:var(--muted)">هنوز قانونی ثبت نشده.</td></tr>';
+    }
+    async function saveDNSRule() {
+      const r = await fetch('/api/dns-failover', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          action: 'upsert',
+          rule: {
+            provider: document.getElementById('dfProv').value,
+            zone_domain: document.getElementById('dfDomain').value.trim(),
+            record_id: document.getElementById('dfRecId').value.trim(),
+            record_name: document.getElementById('dfName').value.trim(),
+            api_token: document.getElementById('dfTok').value.trim(),
+            primary_ip: document.getElementById('dfPri').value.trim(),
+            backup_ip: document.getElementById('dfBak').value.trim(),
+            check_addr: document.getElementById('dfChk').value.trim(),
+            enabled: true
+          }
+        })
+      }).then(x => x.json());
+      if (r.error) return toast('خطا: ' + r.error);
+      toast('قانون DNS Failover ذخیره شد.'); await loadCloudTab();
+    }
+    async function evalDNSNow() {
+      const rows = await fetch('/api/dns-failover', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'evaluate' })
+      }).then(x => x.json());
+      renderDNSRules(rows); toast('بررسی سلامت و DNS انجام شد.');
+    }
+    async function delDNSRule(id) {
+      await fetch('/api/dns-failover', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'delete', id })
+      });
+      await loadCloudTab();
+    }
+    function renderCustomers(rows) {
+      const tb = document.getElementById('cuBody');
+      if (!tb) return;
+      tb.innerHTML = (rows && rows.length) ? rows.map(c => `
+        <tr>
+          <td><b>${c.name}</b></td>
+          <td class="mono">${(c.ports||[]).join(',')} (ctrl:${c.control_port})</td>
+          <td class="mono">${((c.used_bytes||0)/1e9).toFixed(2)} / ${c.traffic_limit_gb || '∞'} GB</td>
+          <td class="mono">${c.speed_limit_mbps || '∞'} Mbps</td>
+          <td class="mono" style="font-size:11px">${c.expires_at ? c.expires_at.slice(0,10) : 'نامحدود'}</td>
+          <td><span class="chip ${c.status === 'active' ? 'ok' : ''}">${c.status}</span></td>
+          <td class="row">
+            <button class="btn btn-sm" onclick="navigator.clipboard.writeText('${c.join_kit}');toast('کیت vtk1_ کپی شد')">کپی کیت</button>
+            <button class="btn btn-sm" onclick="actCustomer('${c.id}','${c.enabled?'pause':'resume'}')">${c.enabled?'توقف':'ادامه'}</button>
+            <button class="btn btn-sm" onclick="actCustomer('${c.id}','reset_usage')">صفر مصرف</button>
+            <button class="btn btn-danger btn-sm" onclick="actCustomer('${c.id}','delete')">حذف</button>
+          </td>
+        </tr>`).join('') : '<tr><td colspan="7" style="color:var(--muted)">هنوز مشتری‌ای ثبت نشده.</td></tr>';
+    }
+    async function createCustomer() {
+      const ports = document.getElementById('cuPorts').value.split(',').map(s => s.trim()).filter(Boolean);
+      const r = await fetch('/api/customers', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          action: 'create',
+          plan: {
+            name: document.getElementById('cuName').value.trim(),
+            control_port: parseInt(document.getElementById('cuCtrl').value || '19100', 10),
+            ports,
+            traffic_limit_gb: parseFloat(document.getElementById('cuGB').value || '0'),
+            speed_limit_mbps: parseFloat(document.getElementById('cuMbps').value || '0'),
+            days: parseInt(document.getElementById('cuDays').value || '0', 10)
+          }
+        })
+      }).then(x => x.json());
+      if (r.error) return toast('خطا: ' + r.error);
+      toast('تانل اختصاصی مشتری ساخته و فعال شد!'); await loadCloudTab(); await loadAll();
+    }
+    async function actCustomer(id, action) {
+      await fetch('/api/customers', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action, id })
+      });
+      await loadCloudTab(); await loadAll();
+    }
+    async function savePasarGuard() {
+      const passOrTok = document.getElementById('pgPass').value.trim();
+      const usr = document.getElementById('pgUser').value.trim();
+      const cfg = { base_url: document.getElementById('pgUrl').value.trim(), username: usr };
+      if (usr) cfg.password = passOrTok; else cfg.api_token = passOrTok;
+      const r = await fetch('/api/pasarguard', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ action: 'save', config: cfg })
+      }).then(x => x.json());
+      document.getElementById('pgOut').textContent = JSON.stringify(r, null, 2);
+      toast(r.error ? ('خطا: ' + r.error) : 'به PasarGuard متصل شد!');
+    }
+    async function switchPasarGuardHost() {
+      const r = await fetch('/api/pasarguard', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          action: 'switch_host',
+          inbound_tag: document.getElementById('pgTag').value.trim(),
+          remark_filter: document.getElementById('pgRem').value.trim(),
+          new_address: document.getElementById('pgNewIp').value.trim(),
+          new_port: parseInt(document.getElementById('pgNewPort').value || '0', 10)
+        })
+      }).then(x => x.json());
+      document.getElementById('pgOut').textContent = JSON.stringify(r, null, 2);
+      toast(r.error ? ('خطا: ' + r.error) : `${r.updated_hosts} هاست در PasarGuard آپدیت شد!`);
     }
 
     checkAuth().then(() => { loadAll(); refreshTel(); });

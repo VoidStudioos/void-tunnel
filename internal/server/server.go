@@ -17,12 +17,16 @@ import (
 	"github.com/VoidStudioos/bridgemesh/internal/cfscan"
 	"github.com/VoidStudioos/bridgemesh/internal/cluster"
 	"github.com/VoidStudioos/bridgemesh/internal/config"
+	"github.com/VoidStudioos/bridgemesh/internal/customers"
 	"github.com/VoidStudioos/bridgemesh/internal/dataplane"
 	"github.com/VoidStudioos/bridgemesh/internal/discovery"
 	"github.com/VoidStudioos/bridgemesh/internal/driver"
+	"github.com/VoidStudioos/bridgemesh/internal/extrunner"
+	"github.com/VoidStudioos/bridgemesh/internal/failover"
 	"github.com/VoidStudioos/bridgemesh/internal/ipv6"
 	"github.com/VoidStudioos/bridgemesh/internal/modes"
 	"github.com/VoidStudioos/bridgemesh/internal/outbound"
+	"github.com/VoidStudioos/bridgemesh/internal/pasarguard"
 	"github.com/VoidStudioos/bridgemesh/internal/peerbench"
 	"github.com/VoidStudioos/bridgemesh/internal/preset"
 	"github.com/VoidStudioos/bridgemesh/internal/sarab"
@@ -41,10 +45,14 @@ type Server struct {
 	authToken string
 	wd        *watchdog.Watchdog
 	cluster   *cluster.Registry
-	runner    *dataplane.Runner
-	benchMgr  *peerbench.Manager
-	logs      logRing
-	mux       *http.ServeMux
+	runner      *dataplane.Runner
+	benchMgr    *peerbench.Manager
+	extRunner   *extrunner.Manager
+	dnsFailover *failover.Manager
+	customers   *customers.Store
+	pgConn      *pasarguard.Connector
+	logs        logRing
+	mux         *http.ServeMux
 }
 
 // New creates a new HTTP server backed by store.
@@ -60,12 +68,17 @@ func NewWithOptions(store *config.Store, secret, authToken string, wd *watchdog.
 		authToken: authToken,
 		wd:        wd,
 		cluster:   cluster.OpenRegistry("data/cluster.json"),
-		runner:    dataplane.NewRunner(),
-		benchMgr:  peerbench.NewManager(),
-		mux:       http.NewServeMux(),
+		runner:      dataplane.NewRunner(),
+		benchMgr:    peerbench.NewManager(),
+		extRunner:   extrunner.NewManager("data/engines"),
+		dnsFailover: failover.Open("data/dns_failover.json"),
+		customers:   customers.Open("data/customers.json"),
+		pgConn:      pasarguard.Open("data/pasarguard.json"),
+		mux:         http.NewServeMux(),
 	}
 	s.routes()
-	s.addLog("INFO", "", "Void Tunnel control plane started")
+	s.startBackgroundMaintenance()
+	s.addLog("INFO", "", "Void Tunnel v2.2.0 control plane started")
 	return s
 }
 
@@ -135,6 +148,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/blackout/profiles", s.handleBlackoutProfiles)
 	s.mux.HandleFunc("/api/blackout/apply", s.handleBlackoutApply)
 	s.mux.HandleFunc("/api/xhttp-split/build", s.handleXHTTPSplitBuild)
+
+	// v2.2.0: 1-Click External Engines + GRE, Arvan/Cloudflare DNS Failover, Customers Quota, PasarGuard API
+	s.mux.HandleFunc("/api/engines", s.handleExternalEngines)
+	s.mux.HandleFunc("/api/gre/live", s.handleGRELive)
+	s.mux.HandleFunc("/api/dns-failover", s.handleDNSFailover)
+	s.mux.HandleFunc("/api/customers", s.handleCustomers)
+	s.mux.HandleFunc("/api/pasarguard", s.handlePasarGuard)
 
 	// Legacy & Utility Endpoints
 	s.mux.HandleFunc("/api/probe", s.handleProbe)

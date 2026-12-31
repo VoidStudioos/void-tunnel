@@ -40,6 +40,9 @@ const (
 	WireDNSShape  TransportWire = "dns-shape" // DNS query/response-shaped header wrapper over AES-256-GCM AEAD
 	WireWatTunnel TransportWire = "wattunnel" // WatTunnel-style compact zero-overhead AES-256-GCM framing
 	WireChameleon TransportWire = "chameleon" // Per-connection rotating cover (stealth / ws / ledger / scrap / sudoku / entropy)
+	WirePlain     TransportWire = "tcp-plain" // EZTunnel-0.18-inspired HMAC-authenticated raw TCP (zero-copy Linux splice for inner TLS/REALITY)
+	WireTCPMux    TransportWire = "tcpmux"    // Multiplexed streams over encrypted Stealth AEAD carrier
+	WireWSSMux    TransportWire = "wssmux"    // Multiplexed streams over TLS 1.3 + WebSocket carrier
 )
 
 const aeadMaxFrame = 64 * 1024
@@ -178,7 +181,13 @@ func WrapAccept(raw net.Conn, wire TransportWire, token string, timeout time.Dur
 	}
 
 	conn := raw
-	if wire == WireTLS || wire == WireWSS {
+	effectiveAccept := wire
+	if wire == WireTCPMux {
+		effectiveAccept = WireStealth
+	} else if wire == WireWSSMux {
+		effectiveAccept = WireWSS
+	}
+	if effectiveAccept == WireTLS || effectiveAccept == WireWSS {
 		cert := getSelfSignedCert()
 		tconn := tls.Server(raw, &tls.Config{
 			Certificates: []tls.Certificate{cert},
@@ -195,7 +204,7 @@ func WrapAccept(raw net.Conn, wire TransportWire, token string, timeout time.Dur
 	}
 
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	wrapped, targetPort, err := serverHandshake(conn, wire, token)
+	wrapped, targetPort, err := serverHandshake(conn, effectiveAccept, token)
 	_ = conn.SetDeadline(time.Time{})
 	if err != nil {
 		_ = conn.Close()
@@ -205,13 +214,19 @@ func WrapAccept(raw net.Conn, wire TransportWire, token string, timeout time.Dur
 }
 
 func pickChameleonCover(wire TransportWire) TransportWire {
-	if wire != WireChameleon {
+	switch wire {
+	case WireTCPMux:
+		return WireStealth
+	case WireWSSMux:
+		return WireWSS
+	case WireChameleon:
+		var b [1]byte
+		_, _ = rand.Read(b[:])
+		covers := []TransportWire{WireStealth, WireWS, WireLedger}
+		return covers[int(b[0])%len(covers)]
+	default:
 		return wire
 	}
-	var b [1]byte
-	_, _ = rand.Read(b[:])
-	covers := []TransportWire{WireStealth, WireWS, WireLedger}
-	return covers[int(b[0])%len(covers)]
 }
 
 func computeProof(token string, nonce []byte, targetPort uint16) [16]byte {
@@ -440,6 +455,28 @@ func clientHandshake(conn net.Conn, wire TransportWire, token string, targetPort
 }
 
 func serverHandshake(conn net.Conn, wire TransportWire, token string) (net.Conn, uint16, error) {
+	if wire == WirePlain {
+		// Read exact 34-byte header directly without bufio.Reader so conn stays a pure *net.TCPConn
+		// enabling Linux kernel splice(2) zero-copy in io.Copy.
+		var hdr [34]byte
+		if _, err := io.ReadFull(conn, hdr[:]); err != nil {
+			return nil, 0, err
+		}
+		nonce := hdr[0:16]
+		port := binary.BigEndian.Uint16(hdr[16:18])
+		gotProof := hdr[18:34]
+		expected := computeProof(token, nonce, port)
+		if !hmac.Equal(gotProof, expected[:]) {
+			return nil, 0, errors.New("plain token mismatch")
+		}
+		if err := checkAndRecordNonce(token, nonce); err != nil {
+			return nil, 0, err
+		}
+		if _, err := conn.Write([]byte{0x4F, 0x4B}); err != nil {
+			return nil, 0, err
+		}
+		return conn, port, nil
+	}
 	br := bufio.NewReader(conn)
 	actualWire := wire
 	if wire == WireChameleon {

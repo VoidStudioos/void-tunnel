@@ -21,19 +21,33 @@ const (
 	DirectionDirect  Direction = "direct"  // Iran exposes forwarded ports and dials Kharej per stream
 )
 
+const muxSentinelPort uint16 = 0xFFFF
+
 // PortMap maps a listen port on Entry (Iran) to a target port on Exit (Kharej, 127.0.0.1).
 type PortMap struct {
 	ListenPort uint16
 	TargetPort uint16
+	TCPOnly    bool
+	UDPOnly    bool
 }
 
-// ParsePortMaps parses specs like ["443", "8443=443", "14000:4000", "1100-1102"].
+// ParsePortMaps parses specs like ["443", "8443=443", "tcp:2053=2053", "udp:51820=51820", "1100-1102"].
 func ParsePortMaps(specs []string) []PortMap {
 	var out []PortMap
 	for _, raw := range specs {
 		s := strings.TrimSpace(raw)
 		if s == "" {
 			continue
+		}
+		tcpOnly, udpOnly := false, false
+		ls := strings.ToLower(s)
+		switch {
+		case strings.HasPrefix(ls, "tcp:") || strings.HasPrefix(ls, "tcp/"):
+			tcpOnly = true
+			s = s[4:]
+		case strings.HasPrefix(ls, "udp:") || strings.HasPrefix(ls, "udp/"):
+			udpOnly = true
+			s = s[4:]
 		}
 		s = strings.ReplaceAll(s, ":", "=")
 		parts := strings.SplitN(s, "=", 2)
@@ -43,7 +57,7 @@ func ParsePortMaps(specs []string) []PortMap {
 			end, e2 := strconv.Atoi(rng[1])
 			if e1 == nil && e2 == nil && start > 0 && end >= start && end-start <= 500 {
 				for p := start; p <= end; p++ {
-					out = append(out, PortMap{ListenPort: uint16(p), TargetPort: uint16(p)})
+					out = append(out, PortMap{ListenPort: uint16(p), TargetPort: uint16(p), TCPOnly: tcpOnly, UDPOnly: udpOnly})
 				}
 			}
 			continue
@@ -58,25 +72,30 @@ func ParsePortMaps(specs []string) []PortMap {
 				tp = v
 			}
 		}
-		out = append(out, PortMap{ListenPort: uint16(lp), TargetPort: uint16(tp)})
+		out = append(out, PortMap{ListenPort: uint16(lp), TargetPort: uint16(tp), TCPOnly: tcpOnly, UDPOnly: udpOnly})
 	}
 	return out
 }
 
-// Stats holds live runtime metrics for a running BridgeMesh native tunnel instance.
+// Stats holds live runtime metrics for a running Void Tunnel native instance.
 type Stats struct {
-	Running           bool      `json:"running"`
-	State             string    `json:"state"`
-	ActiveConns       int64     `json:"active_conns"`
-	TotalConns        uint64    `json:"total_conns"`
-	PoolReady         int       `json:"pool_ready"`
-	BytesTX           uint64    `json:"bytes_tx"`
-	BytesRX           uint64    `json:"bytes_rx"`
-	StartedAt         time.Time `json:"started_at"`
-	LastError         string    `json:"last_error,omitempty"`
+	Running      bool      `json:"running"`
+	State        string    `json:"state"`
+	ActiveConns  int64     `json:"active_conns"`
+	TotalConns   uint64    `json:"total_conns"`
+	PoolReady    int       `json:"pool_ready"`
+	MuxSessions  int       `json:"mux_sessions"`
+	MuxStreams   int64     `json:"mux_streams"`
+	UDPFlows     int64     `json:"udp_flows"`
+	UDPPackets   uint64    `json:"udp_packets"`
+	UDPBusyPorts []uint16  `json:"udp_busy_ports,omitempty"`
+	BytesTX      uint64    `json:"bytes_tx"`
+	BytesRX      uint64    `json:"bytes_rx"`
+	StartedAt    time.Time `json:"started_at"`
+	LastError    string    `json:"last_error,omitempty"`
 }
 
-// TunnelSpec configures a live native BridgeMesh tunnel instance.
+// TunnelSpec configures a live native Void Tunnel instance.
 type TunnelSpec struct {
 	ID          string
 	Role        string // "hub" (Iran Entry) or "spoke" (Kharej Exit)
@@ -89,6 +108,9 @@ type TunnelSpec struct {
 	PoolSize    int
 	Token       string
 	Ports       []PortMap
+	DisableUDP  bool    // UDP is forwarded automatically unless true or port is busy
+	MaxBandwidthMbps float64 // Optional rate cap (for Customers quota enforcement)
+	MaxTrafficBytes  uint64  // Optional byte quota (for Customers quota enforcement)
 }
 
 // Runner manages active in-process native tunnel instances cleanly via contexts.
@@ -104,17 +126,39 @@ func NewRunner() *Runner {
 
 // Instance represents one live running native tunnel.
 type Instance struct {
-	spec        TunnelSpec
-	cancel      context.CancelFunc
-	listeners   []net.Listener
-	poolCh      chan net.Conn
-	activeConns atomic.Int64
-	totalConns  atomic.Uint64
-	bytesTX     atomic.Uint64
-	bytesRX     atomic.Uint64
-	startedAt   time.Time
-	errMu       sync.RWMutex
-	lastErr     string
+	spec         TunnelSpec
+	cancel       context.CancelFunc
+	listeners    []net.Listener
+	udpListeners []net.PacketConn
+	udpBusyPorts []uint16
+	poolCh       chan net.Conn
+	muxMu        sync.Mutex
+	muxSessions  []*MuxSession
+	muxRR        atomic.Uint64
+	activeConns  atomic.Int64
+	totalConns   atomic.Uint64
+	udpFlows     atomic.Int64
+	udpPkts      atomic.Uint64
+	bytesTX      atomic.Uint64
+	bytesRX      atomic.Uint64
+	startedAt    time.Time
+	errMu        sync.RWMutex
+	lastErr      string
+}
+
+func (inst *Instance) isMuxWire() bool {
+	return inst.spec.Wire == WireTCPMux || inst.spec.Wire == WireWSSMux
+}
+
+func (inst *Instance) baseCarrierWire() TransportWire {
+	switch inst.spec.Wire {
+	case WireTCPMux:
+		return WireStealth
+	case WireWSSMux:
+		return WireWSS
+	default:
+		return inst.spec.Wire
+	}
 }
 
 // Start launches (or restarts) a native tunnel instance.
@@ -172,16 +216,33 @@ func (r *Runner) GetStats(id string) Stats {
 	inst.errMu.RLock()
 	lastErr := inst.lastErr
 	inst.errMu.RUnlock()
+
+	muxSessCnt := 0
+	var muxStreams int64
+	inst.muxMu.Lock()
+	for _, s := range inst.muxSessions {
+		if !s.IsClosed() {
+			muxSessCnt++
+			muxStreams += s.ActiveStreams()
+		}
+	}
+	inst.muxMu.Unlock()
+
 	return Stats{
-		Running:     true,
-		State:       "running",
-		ActiveConns: inst.activeConns.Load(),
-		TotalConns:  inst.totalConns.Load(),
-		PoolReady:   len(inst.poolCh),
-		BytesTX:     inst.bytesTX.Load(),
-		BytesRX:     inst.bytesRX.Load(),
-		StartedAt:   inst.startedAt,
-		LastError:   lastErr,
+		Running:      true,
+		State:        "running",
+		ActiveConns:  inst.activeConns.Load(),
+		TotalConns:   inst.totalConns.Load(),
+		PoolReady:    len(inst.poolCh) + muxSessCnt,
+		MuxSessions:  muxSessCnt,
+		MuxStreams:   muxStreams,
+		UDPFlows:     inst.udpFlows.Load(),
+		UDPPackets:   inst.udpPkts.Load(),
+		UDPBusyPorts: inst.udpBusyPorts,
+		BytesTX:      inst.bytesTX.Load(),
+		BytesRX:      inst.bytesRX.Load(),
+		StartedAt:    inst.startedAt,
+		LastError:    lastErr,
 	}
 }
 
@@ -198,6 +259,15 @@ func (inst *Instance) closeAll() {
 	for _, ln := range inst.listeners {
 		_ = ln.Close()
 	}
+	for _, pc := range inst.udpListeners {
+		_ = pc.Close()
+	}
+	inst.muxMu.Lock()
+	for _, ms := range inst.muxSessions {
+		_ = ms.Close()
+	}
+	inst.muxSessions = nil
+	inst.muxMu.Unlock()
 	for {
 		select {
 		case c := <-inst.poolCh:
@@ -208,13 +278,96 @@ func (inst *Instance) closeAll() {
 	}
 }
 
+func (inst *Instance) bindEntryUDPPorts(ctx context.Context) {
+	if inst.spec.DisableUDP {
+		return
+	}
+	for _, pm := range inst.spec.Ports {
+		if pm.TCPOnly {
+			continue
+		}
+		pc, err := net.ListenPacket("udp", fmt.Sprintf("%s:%d", inst.spec.BindAddr, pm.ListenPort))
+		if err != nil {
+			// Port UDP already in use by another program (e.g. Hysteria2 / WireGuard): keep TCP up cleanly!
+			inst.udpBusyPorts = append(inst.udpBusyPorts, pm.ListenPort)
+			continue
+		}
+		inst.udpListeners = append(inst.udpListeners, pc)
+		go inst.serveUDPEntry(ctx, pc, pm.TargetPort)
+	}
+}
+
+func (inst *Instance) addMuxSession(ms *MuxSession) {
+	inst.muxMu.Lock()
+	alive := inst.muxSessions[:0]
+	for _, existing := range inst.muxSessions {
+		if !existing.IsClosed() {
+			alive = append(alive, existing)
+		}
+	}
+	inst.muxSessions = append(alive, ms)
+	inst.muxMu.Unlock()
+}
+
+func (inst *Instance) pickMuxSession() *MuxSession {
+	inst.muxMu.Lock()
+	defer inst.muxMu.Unlock()
+	alive := inst.muxSessions[:0]
+	for _, s := range inst.muxSessions {
+		if !s.IsClosed() {
+			alive = append(alive, s)
+		}
+	}
+	inst.muxSessions = alive
+	if len(alive) == 0 {
+		return nil
+	}
+	idx := inst.muxRR.Add(1) % uint64(len(alive))
+	return alive[idx]
+}
+
+func (inst *Instance) getOrDialDirectMux(remote string) (*MuxSession, error) {
+	if ms := inst.pickMuxSession(); ms != nil {
+		return ms, nil
+	}
+	carrier, err := WrapDial(remote, inst.spec.Wire, inst.spec.Token, inst.spec.SNI, muxSentinelPort, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	ms := NewMuxSession(carrier, true)
+	inst.addMuxSession(ms)
+	return ms, nil
+}
+
+func (inst *Instance) serveExitMuxSession(_ context.Context, tunConn net.Conn) {
+	ms := NewMuxSession(tunConn, false)
+	defer func() { _ = ms.Close() }()
+	for {
+		st, targetPort, err := ms.AcceptStream()
+		if err != nil {
+			return
+		}
+		go func(stream *MuxStream, port uint16) {
+			backend, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 4*time.Second)
+			if err != nil {
+				inst.setErr(err)
+				_ = stream.Close()
+				return
+			}
+			inst.relay(stream, backend)
+		}(st, targetPort)
+	}
+}
+
 func (inst *Instance) start(ctx context.Context) error {
 	isHub := inst.spec.Role == "hub"
 	switch inst.spec.Direction {
 	case DirectionDirect:
 		if isHub {
-			// Iran Entry listens on forwarded ports and dials Kharej ControlPort directly per connection.
 			for _, pm := range inst.spec.Ports {
+				if pm.UDPOnly {
+					continue
+				}
 				ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", inst.spec.BindAddr, pm.ListenPort))
 				if err != nil {
 					return fmt.Errorf("listen port %d: %w", pm.ListenPort, err)
@@ -222,8 +375,8 @@ func (inst *Instance) start(ctx context.Context) error {
 				inst.listeners = append(inst.listeners, ln)
 				go inst.serveDirectEntry(ctx, ln, pm.TargetPort)
 			}
+			inst.bindEntryUDPPorts(ctx)
 		} else {
-			// Kharej Exit listens on ControlPort and dials local 127.0.0.1:targetPort.
 			ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", inst.spec.BindAddr, inst.spec.ControlPort))
 			if err != nil {
 				return fmt.Errorf("listen control port %d: %w", inst.spec.ControlPort, err)
@@ -235,7 +388,6 @@ func (inst *Instance) start(ctx context.Context) error {
 
 	default: // DirectionReverse
 		if isHub {
-			// Iran Entry listens on ControlPort for Kharej pool connections AND listens on forwarded user ports.
 			ctrlLn, err := net.Listen("tcp", fmt.Sprintf("%s:%d", inst.spec.BindAddr, inst.spec.ControlPort))
 			if err != nil {
 				return fmt.Errorf("listen reverse control port %d: %w", inst.spec.ControlPort, err)
@@ -244,6 +396,9 @@ func (inst *Instance) start(ctx context.Context) error {
 			go inst.acceptReversePool(ctx, ctrlLn)
 
 			for _, pm := range inst.spec.Ports {
+				if pm.UDPOnly {
+					continue
+				}
 				ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", inst.spec.BindAddr, pm.ListenPort))
 				if err != nil {
 					return fmt.Errorf("listen forwarded port %d: %w", pm.ListenPort, err)
@@ -251,9 +406,13 @@ func (inst *Instance) start(ctx context.Context) error {
 				inst.listeners = append(inst.listeners, ln)
 				go inst.serveReverseEntry(ctx, ln, pm.TargetPort)
 			}
+			inst.bindEntryUDPPorts(ctx)
 		} else {
-			// Kharej Exit maintains a warm pool of outbound connections dialed to Iran ControlPort.
-			for i := 0; i < inst.spec.PoolSize; i++ {
+			workers := inst.spec.PoolSize
+			if inst.isMuxWire() && workers > 4 {
+				workers = 4 // 4 mux carriers handle thousands of concurrent streams
+			}
+			for i := 0; i < workers; i++ {
 				go inst.maintainReverseWorker(ctx)
 			}
 		}
@@ -272,6 +431,26 @@ func (inst *Instance) serveDirectEntry(ctx context.Context, ln net.Listener, tar
 			continue
 		}
 		go func(uc net.Conn) {
+			if inst.quotaExceeded() {
+				_ = uc.Close()
+				return
+			}
+			if inst.isMuxWire() {
+				ms, err := inst.getOrDialDirectMux(remote)
+				if err != nil {
+					inst.setErr(err)
+					_ = uc.Close()
+					return
+				}
+				st, err := ms.OpenStream(targetPort)
+				if err != nil {
+					inst.setErr(err)
+					_ = uc.Close()
+					return
+				}
+				inst.relay(uc, st)
+				return
+			}
 			tunConn, err := WrapDial(remote, inst.spec.Wire, inst.spec.Token, inst.spec.SNI, targetPort, 5*time.Second)
 			if err != nil {
 				inst.setErr(err)
@@ -298,7 +477,19 @@ func (inst *Instance) serveDirectExit(ctx context.Context, ln net.Listener) {
 				inst.setErr(err)
 				return
 			}
+			if targetPort == muxSentinelPort {
+				inst.serveExitMuxSession(ctx, tunConn)
+				return
+			}
 			if targetPort == 0 {
+				var sub [3]byte
+				if _, err := io.ReadFull(tunConn, sub[:]); err == nil && sub[0] == udpProtoMarker {
+					udpPort := binary.BigEndian.Uint16(sub[1:3])
+					if udpPort > 0 {
+						inst.relayUDPExit(ctx, tunConn, udpPort)
+						return
+					}
+				}
 				_ = tunConn.Close()
 				return
 			}
@@ -323,9 +514,13 @@ func (inst *Instance) acceptReversePool(ctx context.Context, ctrlLn net.Listener
 			continue
 		}
 		go func(rc net.Conn) {
-			tunConn, _, err := WrapAccept(rc, inst.spec.Wire, inst.spec.Token, 6*time.Second)
+			tunConn, portHint, err := WrapAccept(rc, inst.spec.Wire, inst.spec.Token, 6*time.Second)
 			if err != nil {
 				inst.setErr(err)
+				return
+			}
+			if portHint == muxSentinelPort {
+				inst.addMuxSession(NewMuxSession(tunConn, true))
 				return
 			}
 			select {
@@ -347,6 +542,31 @@ func (inst *Instance) serveReverseEntry(ctx context.Context, ln net.Listener, ta
 			continue
 		}
 		go func(uc net.Conn) {
+			if inst.quotaExceeded() {
+				_ = uc.Close()
+				return
+			}
+			if inst.isMuxWire() {
+				deadline := time.Now().Add(6 * time.Second)
+				for time.Now().Before(deadline) {
+					if ms := inst.pickMuxSession(); ms != nil {
+						st, err := ms.OpenStream(targetPort)
+						if err == nil {
+							inst.relay(uc, st)
+							return
+						}
+					}
+					select {
+					case <-ctx.Done():
+						_ = uc.Close()
+						return
+					case <-time.After(40 * time.Millisecond):
+					}
+				}
+				inst.setErr(fmt.Errorf("no active reverse mux session"))
+				_ = uc.Close()
+				return
+			}
 			var tunConn net.Conn
 			select {
 			case tunConn = <-inst.poolCh:
@@ -358,7 +578,6 @@ func (inst *Instance) serveReverseEntry(ctx context.Context, ln net.Listener, ta
 				_ = uc.Close()
 				return
 			}
-			// Send 2-byte dispatch header telling Kharej worker which local targetPort to dial!
 			var hdr [2]byte
 			binary.BigEndian.PutUint16(hdr[:], targetPort)
 			_ = tunConn.SetWriteDeadline(time.Now().Add(3 * time.Second))
@@ -379,6 +598,21 @@ func (inst *Instance) maintainReverseWorker(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if inst.isMuxWire() {
+			tunConn, err := WrapDial(remote, inst.spec.Wire, inst.spec.Token, inst.spec.SNI, muxSentinelPort, 6*time.Second)
+			if err != nil {
+				inst.setErr(err)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+					continue
+				}
+			}
+			inst.serveExitMuxSession(ctx, tunConn)
+			continue
+		}
+
 		tunConn, err := WrapDial(remote, inst.spec.Wire, inst.spec.Token, inst.spec.SNI, 0, 6*time.Second)
 		if err != nil {
 			inst.setErr(err)
@@ -389,7 +623,6 @@ func (inst *Instance) maintainReverseWorker(ctx context.Context) {
 				continue
 			}
 		}
-		// Wait until Iran dispatches a 2-byte targetPort on this pooled connection.
 		var hdr [2]byte
 		if _, err := io.ReadFull(tunConn, hdr[:]); err != nil {
 			_ = tunConn.Close()
@@ -397,6 +630,14 @@ func (inst *Instance) maintainReverseWorker(ctx context.Context) {
 		}
 		targetPort := binary.BigEndian.Uint16(hdr[:])
 		if targetPort == 0 {
+			var sub [3]byte
+			if _, err := io.ReadFull(tunConn, sub[:]); err == nil && sub[0] == udpProtoMarker {
+				udpPort := binary.BigEndian.Uint16(sub[1:3])
+				if udpPort > 0 {
+					inst.relayUDPExit(ctx, tunConn, udpPort)
+					continue
+				}
+			}
 			_ = tunConn.Close()
 			continue
 		}
@@ -408,6 +649,13 @@ func (inst *Instance) maintainReverseWorker(ctx context.Context) {
 		}
 		inst.relay(tunConn, backend)
 	}
+}
+
+func (inst *Instance) quotaExceeded() bool {
+	if inst.spec.MaxTrafficBytes == 0 {
+		return false
+	}
+	return (inst.bytesRX.Load() + inst.bytesTX.Load()) >= inst.spec.MaxTrafficBytes
 }
 
 var bufPool = sync.Pool{
@@ -430,11 +678,56 @@ func (inst *Instance) relay(a, b net.Conn) {
 	wg.Add(2)
 	copyDir := func(dst, src net.Conn, counter *atomic.Uint64) {
 		defer wg.Done()
+		// Fast zero-copy splice path on Linux when no bandwidth cap is set and both sides are raw TCP sockets
+		if inst.spec.MaxBandwidthMbps <= 0 && inst.spec.MaxTrafficBytes == 0 {
+			if tc, ok := dst.(*net.TCPConn); ok {
+				if _, okSrc := src.(*net.TCPConn); okSrc {
+					n, _ := io.Copy(tc, src)
+					if n > 0 {
+						counter.Add(uint64(n))
+					}
+					_ = dst.SetReadDeadline(time.Now())
+					return
+				}
+			}
+		}
+
 		bp := bufPool.Get().(*[]byte)
 		defer bufPool.Put(bp)
-		n, _ := io.CopyBuffer(dst, src, *bp)
-		if n > 0 {
-			counter.Add(uint64(n))
+		buf := *bp
+		bytesPerSec := inst.spec.MaxBandwidthMbps * 125000.0
+		windowStart := time.Now()
+		var windowBytes float64
+
+		for {
+			if inst.quotaExceeded() {
+				break
+			}
+			nr, er := src.Read(buf)
+			if nr > 0 {
+				nw, ew := dst.Write(buf[:nr])
+				if nw > 0 {
+					counter.Add(uint64(nw))
+					if bytesPerSec > 0 {
+						windowBytes += float64(nw)
+						elapsed := time.Since(windowStart).Seconds()
+						expected := windowBytes / bytesPerSec
+						if expected > elapsed {
+							time.Sleep(time.Duration((expected - elapsed) * float64(time.Second)))
+						}
+						if elapsed > 1.0 {
+							windowStart = time.Now()
+							windowBytes = 0
+						}
+					}
+				}
+				if ew != nil || nr != nw {
+					break
+				}
+			}
+			if er != nil {
+				break
+			}
 		}
 		_ = dst.SetReadDeadline(time.Now())
 	}
