@@ -203,8 +203,8 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="mark">VT</div>
-      <strong style="font-size:14px">Void Tunnel</strong>
+      <div class="mark">VP</div>
+      <strong style="font-size:14px">VoidPanel • Void Tunnel</strong>
       <div class="chips">
         <span id="cRole" class="chip">...</span>
         <span id="cBbr" class="chip mono">BBR: -</span>
@@ -214,6 +214,7 @@
     </div>
     <nav class="tabs">
       <button class="tab active" data-v="matrix" onclick="go('matrix')">نقشه‌ی مسیر</button>
+      <button class="tab" data-v="voideco" onclick="go('voideco'); loadVoidEco()">اکوسیستم Void و Pro-Config</button>
       <button class="tab" data-v="bench" onclick="go('bench')">اسکنر و بنچمارک</button>
       <button class="tab" data-v="cfscan" onclick="go('cfscan')">کلودفلر و SNI</button>
       <button class="tab" data-v="spoof" onclick="go('spoof')">اسپوفینگ دیتا</button>
@@ -281,6 +282,64 @@
         <div id="heatGrid" class="heat-grid">
           <div class="heat-tile"><div class="ht-name">هنوز تستی اجرا نشده</div><div class="ht-val mono">-</div></div>
         </div>
+      </div>
+    </section>
+
+    <!-- 1.5. VOIDPANEL UNIFIED ECOSYSTEM & VOID PRO-CONFIG -->
+    <section id="v-voideco" class="view">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <h2 style="margin:0">هاب مرکزی VoidPanel — وضعیت یکپارچه تمام محصولات VoidStudio</h2>
+          <div class="row">
+            <button class="btn btn-primary" onclick="runVoidAutoPipeline('national')">⚡ پایپ‌لاین ۱-کلیکی نت ملی (تست زنده + تولید کانفیگ)</button>
+            <button class="btn" onclick="runVoidAutoPipeline('all')">🌐 پایپ‌لاین بین‌الملل (SNI Finder + Tunnel + Pro-Config)</button>
+          </div>
+        </div>
+        <div id="veGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px"></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">موتور داخلی Void Pro-Config & Config-Gen (سازگار با PasarGuard • Rebecca • 3x-ui)</h2>
+          <div class="row">
+            <button class="btn btn-sm" onclick="fillNationalPreset()">🇮🇷 پیش‌تنظیم نت ملی (Arvan + Spoof)</button>
+            <button class="btn btn-primary btn-sm" onclick="genProConfig()">تولید کانفیگ‌ها و سابسکریپشن</button>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <select id="pcMode">
+            <option value="national" selected>National-Net (نت ملی: ArvanCDN + Spoof + Resolver)</option>
+            <option value="all">همه پروتکل‌ها (CDN + REALITY + Spoof + Hysteria2 UDP)</option>
+            <option value="reality">فقط REALITY (Vision + XHTTP)</option>
+            <option value="cdn">فقط CDN (WS + HTTPUpgrade + XHTTP + Clean IPs)</option>
+            <option value="hy2">فقط Hysteria2 (روی UDP بومی Void Tunnel)</option>
+          </select>
+          <select id="pcPanel">
+            <option value="pasarguard">PasarGuard</option>
+            <option value="rebecca">Rebecca</option>
+            <option value="3x-ui">3x-ui</option>
+          </select>
+          <input id="pcAddr" placeholder="IP سرور ایران / تانل" style="width:155px" dir="ltr" />
+          <input id="pcPort" type="number" value="11111" placeholder="پورت تانل" style="width:95px" dir="ltr" />
+          <input id="pcCdn" placeholder="دامنه ArvanCDN یا Cloudflare" style="flex:1;min-width:170px" dir="ltr" />
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <input id="pcSnis" placeholder="دامنه‌های SNI/Spoof با کاما (خالی = خودکار)" style="flex:1;min-width:210px" dir="ltr" />
+          <input id="pcPbk" placeholder="REALITY PublicKey (اختیاری)" style="width:190px" dir="ltr" />
+          <input id="pcClean" type="number" value="6" min="0" max="22" style="width:85px" title="تعداد Clean IP" dir="ltr" />
+          <label class="chip" style="cursor:pointer"><input id="pcFrag" type="checkbox" checked /> Fragment</label>
+        </div>
+        <div id="pcMeta" style="font-size:12px;color:var(--down);margin-bottom:8px">آماده. پایپ‌لاین بالا به‌طور خودکار ریزالورهای سالم ایران، SNIهای Grade-A و پورت فعال Void Tunnel را با هم ترکیب می‌کند.</div>
+        <div class="row" style="margin-bottom:6px">
+          <button class="btn btn-primary btn-sm" onclick="copyById('pcUrisOut')">کپی همه لینک‌ها</button>
+          <button class="btn btn-sm" onclick="copyById('pcSubOut')">کپی Base64 Subscription</button>
+          <button class="btn btn-sm" onclick="copyById('pcJsonOut')">کپی Xray-core JSON (با Fragment)</button>
+          <button class="btn btn-sm" onclick="copyById('pcCmdOut')">کپی دستور نصب افزایشی روی پنل</button>
+        </div>
+        <pre id="pcUrisOut" class="mono">لینک‌های تولیدشده (vless:// و hy2://) اینجا قرار می‌گیرند.</pre>
+        <pre id="pcSubOut" class="mono" style="max-height:80px">Base64 Subscription</pre>
+        <pre id="pcCmdOut" class="mono" style="max-height:80px">دستور نصب Add-Only روی سرور PasarGuard / Rebecca / 3x-ui</pre>
+        <pre id="pcJsonOut" class="mono" style="max-height:200px">خروجی کامل Xray-core JSON با Fragment و DNS Resolver داخلی</pre>
       </div>
     </section>
 
@@ -1485,6 +1544,73 @@
       }).then(x => x.json());
       document.getElementById('pgOut').textContent = JSON.stringify(r, null, 2);
       toast(r.error ? ('خطا: ' + r.error) : `${r.updated_hosts} هاست در PasarGuard آپدیت شد!`);
+    }
+
+    async function loadVoidEco() {
+      try {
+        const m = await fetch('/api/void/manifest').then(r => r.json());
+        if (m.public_addr && !document.getElementById('pcAddr').value) document.getElementById('pcAddr').value = m.public_addr;
+        document.getElementById('veGrid').innerHTML = (m.products || []).map(p => `
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;display:grid;gap:6px">
+            <div class="row" style="justify-content:space-between">
+              <strong style="color:var(--up)">${p.name}</strong>
+              <span class="chip ok mono">${p.standalone_up ? 'LIVE DAEMON' : 'EMBEDDED READY'}</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);line-height:1.5">${p.role_fa}</div>
+            <div class="row" style="justify-content:space-between">
+              <span class="mono" style="font-size:11px;color:var(--silver)">${p.default_port ? ':'+p.default_port : 'CLI / Embedded'}</span>
+              <a href="${p.repo_url}" target="_blank" class="mono" style="font-size:11px;color:var(--down);text-decoration:none">GitHub ↗</a>
+            </div>
+          </div>`).join('');
+      } catch {}
+    }
+    function fillNationalPreset() {
+      document.getElementById('pcMode').value = 'national';
+      document.getElementById('pcSnis').value = 'www.varzesh3.com,snapp.ir,www.digikala.com,www.aparat.com,divar.ir';
+      document.getElementById('pcClean').value = '8';
+      document.getElementById('pcFrag').checked = true;
+      toast('پیش‌تنظیم نت ملی (ArvanCDN + Spoofing) اعمال شد.');
+    }
+    function renderProConfigBundle(b, prefixMsg = '') {
+      document.getElementById('pcMeta').textContent = `${prefixMsg}تعداد لینک‌ها: ${(b.uris||[]).length} | پورت‌های آزاد بدون تداخل سرور: ${(b.free_ports||[]).slice(0,8).join(', ')}`;
+      document.getElementById('pcUrisOut').textContent = (b.uris || []).join('\n');
+      document.getElementById('pcSubOut').textContent = b.subscription_b64 || '';
+      document.getElementById('pcCmdOut').textContent = b.add_only_install_cmd || '';
+      document.getElementById('pcJsonOut').textContent = b.xray_client_json || '';
+    }
+    async function genProConfig() {
+      const snis = document.getElementById('pcSnis').value.split(',').map(s => s.trim()).filter(Boolean);
+      const b = await fetch('/api/pro-config/generate', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          mode: document.getElementById('pcMode').value,
+          panel_type: document.getElementById('pcPanel').value,
+          address: document.getElementById('pcAddr').value.trim(),
+          port: parseInt(document.getElementById('pcPort').value || '11111', 10),
+          cdn_host: document.getElementById('pcCdn').value.trim(),
+          snis,
+          pbk: document.getElementById('pcPbk').value.trim(),
+          clean_count: parseInt(document.getElementById('pcClean').value || '6', 10),
+          fragment: document.getElementById('pcFrag').checked
+        })
+      }).then(r => r.json());
+      if (b.error) return toast('خطا: ' + b.error);
+      renderProConfigBundle(b);
+      toast(`${(b.uris||[]).length} کانفیگ تولید شد!`);
+    }
+    async function runVoidAutoPipeline(mode) {
+      document.getElementById('pcMeta').textContent = 'در حال اجرای پایپ‌لاین خودکار (Void SNI Finder + ممیزی ریزالور ایران + Void Tunnel + Void Pro-Config)...';
+      const d = await fetch('/api/pro-config/autopipeline', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({
+          mode,
+          cdn_host: document.getElementById('pcCdn').value.trim(),
+          pbk: document.getElementById('pcPbk').value.trim()
+        })
+      }).then(r => r.json());
+      if (d.error) return toast('خطا: ' + d.error);
+      renderProConfigBundle(d.bundle, `[پایپ‌لاین خودکار روی ${d.tunnel_entry} • ریزالورهای سالم: ${(d.live_resolvers||[]).length}] `);
+      toast('پایپ‌لاین یکپارچه تمام محصولات Void با موفقیت اجرا شد!');
     }
 
     checkAuth().then(() => { loadAll(); refreshTel(); });

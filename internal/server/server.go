@@ -78,7 +78,7 @@ func NewWithOptions(store *config.Store, secret, authToken string, wd *watchdog.
 	}
 	s.routes()
 	s.startBackgroundMaintenance()
-	s.addLog("INFO", "", "Void Tunnel v2.2.0 control plane started")
+	s.addLog("INFO", "", "VoidPanel • Void Tunnel v2.3.0 Unified Suite started")
 	return s
 }
 
@@ -155,6 +155,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/dns-failover", s.handleDNSFailover)
 	s.mux.HandleFunc("/api/customers", s.handleCustomers)
 	s.mux.HandleFunc("/api/pasarguard", s.handlePasarGuard)
+
+	// v2.3.0: VoidPanel Ecosystem Bus + Native Void Pro-Config & 1-Click Auto-Pipeline
+	s.mux.HandleFunc("/api/void/manifest", s.handleVoidManifest)
+	s.mux.HandleFunc("/api/pro-config/generate", s.handleProConfigGenerate)
+	s.mux.HandleFunc("/api/pro-config/autopipeline", s.handleProConfigAutoPipeline)
 
 	// Legacy & Utility Endpoints
 	s.mux.HandleFunc("/api/probe", s.handleProbe)

@@ -150,6 +150,16 @@ func (m *Manager) Catalog() []EngineSpec {
 			BinaryName: binaryFilename("xray"),
 			SummaryFA:  "هسته رسمی Xray-core برای تانل‌های معکوس REALITY، XHTTP Split و gRPC.",
 		},
+		{
+			ID: "void-snispoofer", Name: "Void SNI Spoofer", Version: "latest", License: "MIT (VoidStudio Pure Rust)",
+			BinaryName: binaryFilename("void-snispoofer"),
+			SummaryFA:  "پروکسی و فورواردر ضد-DPI سطح ClientHello از خانواده VoidStudio (روی پورت ۱۰۸۰۸ و پنل ۷۸۱۰).",
+		},
+		{
+			ID: "pgclock", Name: "VoidToolBox (pgclock)", Version: "latest", License: "MIT (VoidStudio Pure Rust)",
+			BinaryName: binaryFilename("pgclock"),
+			SummaryFA:  "ابزار سخت‌سازی سرور، بهینه‌سازی BBR/MTU/DNS، مدیریت SSL و عملیات PasarGuard.",
+		},
 	}
 	for i := range specs {
 		p := m.engineBinaryPath(specs[i].ID)
@@ -201,6 +211,20 @@ func downloadURLFor(engineID, goos, goarch string) (archiveURL, sumsURL, archive
 		}
 		if goos == "windows" && goarch == "amd64" {
 			return "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip", "", "zip", "xray.exe", nil
+		}
+
+	case "void-snispoofer":
+		if goos == "linux" && goarch == "amd64" {
+			return "https://github.com/VoidStudioos/void-snispoofer/releases/latest/download/void-snispoofer", "", "raw", "void-snispoofer", nil
+		}
+		if goos == "windows" && goarch == "amd64" {
+			return "https://github.com/VoidStudioos/void-snispoofer/releases/latest/download/void-snispoofer.exe", "", "raw", "void-snispoofer.exe", nil
+		}
+
+	case "pgclock":
+		if goos == "linux" && goarch == "amd64" {
+			base := "https://github.com/VoidStudioos/voidtoolbox/releases/latest/download/"
+			return base + "pgclock", base + "SHA256SUMS", "raw", "pgclock", nil
 		}
 	}
 	return "", "", "", "", fmt.Errorf("unsupported OS/arch %s/%s for engine %s", goos, goarch, engineID)
@@ -286,6 +310,9 @@ func verifyChecksumLine(data []byte, assetName, sumsText string) error {
 }
 
 func extractBinaryFromArchive(archiveBytes []byte, kind, targetBase string) ([]byte, error) {
+	if kind == "raw" {
+		return archiveBytes, nil
+	}
 	wantLower := strings.ToLower(targetBase)
 	switch kind {
 	case "tar.gz":
@@ -361,6 +388,10 @@ func (m *Manager) StartJob(spec JobSpec) (JobStatus, error) {
 			args = []string{"run", "-c", cfgPath}
 		case "eztunnel":
 			args = []string{"run", "--config", cfgPath}
+		case "void-snispoofer":
+			args = []string{"serve", "--proxy", "127.0.0.1:10808", "--web", "127.0.0.1:7810", "--profile", "sni-fragment"}
+		case "pgclock":
+			args = []string{"status"}
 		}
 	} else {
 		replaced := make([]string, len(args))

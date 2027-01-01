@@ -7,5 +7,6 @@ data/
 .env
 rust/target/
 void-sni-finder/target/
+void-snispoofer/
 pro-config-pasarguard/
 my-rust-go-journey/
