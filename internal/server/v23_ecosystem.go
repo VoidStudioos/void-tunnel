@@ -26,7 +26,7 @@ func (s *Server) handleVoidManifest(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"suite":           "VoidPanel Unified Ecosystem",
-		"version":         "2.3.0",
+		"version":         "2.4.0",
 		"node_name":       cfg.NodeName,
 		"role":            cfg.Role,
 		"public_addr":     cfg.PublicAddr,
